@@ -10,7 +10,7 @@ A phone-first web app for daily diet, macros, supplements and weekly progress. N
 
 ## Hosting
 
-Netlify serves the `site/` folder (see `netlify.toml`). Every push to `main` deploys to https://plan-tracker-upen.netlify.app.
+Netlify serves the `site/` folder. Every push to `main` runs `.github/workflows/deploy.yml`, which deploys `site/` to https://plan-tracker-upen.netlify.app with the Netlify CLI. It needs one repository secret, `NETLIFY_AUTH_TOKEN` (a Netlify personal access token). You can also run it by hand from the Actions tab.
 
 Install on your phone: iPhone Safari → Share → Add to Home Screen. Android Chrome → menu → Install app.
 
