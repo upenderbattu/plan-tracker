@@ -1,0 +1,26 @@
+# The app itself (Helm chart in deploy/charts/plan-tracker). Database and
+# secrets live in the plan-tracker Application; this one only runs the app.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: plan-tracker-app
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:upenderbattu/plan-tracker.git
+    targetRevision: main
+    path: deploy/charts/plan-tracker
+    helm:
+      releaseName: plan-tracker
+      valueFiles: [values-prod.yaml]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: plan-tracker
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    retry:
+      limit: 10
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}
