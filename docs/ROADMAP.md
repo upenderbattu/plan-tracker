@@ -22,7 +22,16 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 3. **Where alerts go.** ntfy (free phone push, recommended), Telegram bot, or email.
 4. **Admin access.** I recommend Tailscale (you already use it): SSH and the Kubernetes API reachable only over your tailnet, nothing but 80/443 open to the internet.
 
-Decided 2026-12-04: **Oracle Cloud, not AWS.** AWS's free plan (since July 2025) is up to $200 of credits for 6 months and its always-free compute is too small for k3s plus the add-ons; EKS has a paid control plane. An optional throwaway EKS lab on AWS credits can be added later for EKS practice.
+**Decided 2026-12-04:**
+
+| Decision | Choice |
+| --- | --- |
+| Home region | `us-ashburn-1` |
+| Domain | Own domain, bought at Cloudflare Registrar (about $10 a year); DNS on Cloudflare |
+| Alerts | ntfy |
+| Admin access | Tailscale only; nothing but 80/443 open to the internet |
+
+Also decided: **Oracle Cloud, not AWS.** AWS's free plan (since July 2025) is up to $200 of credits for 6 months and its always-free compute is too small for k3s plus the add-ons; EKS has a paid control plane. An optional throwaway EKS lab on AWS credits can be added later for EKS practice.
 
 Needed before step 7 (not now): **a monthly spending cap for the Claude API**, since that is the one part of the project that isn't $0.
 
