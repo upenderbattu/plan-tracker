@@ -14,6 +14,29 @@ Netlify serves the `site/` folder. Every push to `main` runs `.github/workflows/
 
 Install on your phone: iPhone Safari → Share → Add to Home Screen. Android Chrome → menu → Install app.
 
+## API (coach workouts + trainee link)
+
+`api/` is a small Go service that serves the app and adds what needs a server:
+
+- **Coach** (password login, 30-day session cookie): post one workout per day for the next two weeks, copy last week's, reset the trainee link.
+- **Trainees** (no account): the private link `/w/<token>` shows today's and tomorrow's workout, nothing else. Resetting the link revokes the old one.
+- **Ops**: `/healthz` (liveness), `/readyz` (database reachable), Prometheus metrics on a separate port (`:9090`), JSON logs, graceful shutdown on SIGTERM, migrations on start (advisory-locked).
+- **Security**: bcrypt password, only SHA-256 hashes of session tokens stored, login rate limit (5 a minute per IP), JSON-only writes, strict security headers, distroless non-root image.
+
+Run it locally (Docker Desktop running):
+
+```bash
+cp .env.example .env
+go run ./api hash-password          # paste the hash into .env, in single quotes
+docker compose up --build           # app + API on http://localhost:8080, metrics on :9090
+```
+
+Tests run against a real Postgres: `TEST_DATABASE_URL=postgres://... go test -race ./...` in `api/`.
+
+CI (`.github/workflows/api.yml`): gofmt, vet, tests with the race detector against Postgres, image build, Trivy scan (fails on fixable HIGH/CRITICAL), then a multi-arch (amd64 + arm64) image pushed to `ghcr.io/upenderbattu/plan-tracker-api` on `main`.
+
+Until the API runs on its own server, the Netlify site has no API: the Coach tab says so and everything else works as before.
+
 ## Things to know
 
 - Data lives per device and per web address. Use the same URL every time, and export a backup every couple of weeks (Settings → Export backup). Clearing browser data erases it.

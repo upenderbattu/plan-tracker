@@ -1,5 +1,5 @@
 // Offline cache. Bump CACHE when you change index.html so phones pick up the new version.
-const CACHE = 'plan-tracker-v3';
+const CACHE = 'plan-tracker-v4';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -17,7 +17,9 @@ self.addEventListener('activate', e => {
 // Network first so updates show up quickly; fall back to cache when offline.
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  const url = new URL(req.url);
+  // Never cache the API or the trainee page: they must always be live.
+  if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/w/')) return;
   e.respondWith(
     fetch(req)
       .then(res => {

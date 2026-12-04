@@ -503,6 +503,105 @@ function viewWeek() {
   return h;
 }
 
+/* ---------- Coach tab: workouts for trainees (needs the API server) ---------- */
+const coach = {status:'unknown', workouts:{}, share:null, editing:null, msg:''};
+const COACH_ACTS = new Set(['wretry', 'wlogin', 'wlogout', 'wedit', 'wcancel', 'wcopy', 'wsave', 'wdel', 'wsharecopy', 'wsharerotate']);
+
+async function api(method, path, body) {
+  const opt = {method, headers:{}, credentials:'same-origin'};
+  if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  let data = null;
+  if ((r.headers.get('Content-Type') || '').includes('application/json')) data = await r.json();
+  return {status:r.status, ok:r.ok, data};
+}
+
+const coachRange = () => [addDays(today(), -7), addDays(today(), 13)];
+
+async function coachLoad() {
+  try {
+    const me = await api('GET', '/api/me');
+    if (me.status === 401) { coach.status = 'login'; return render(); }
+    if (!me.ok || !me.data) { coach.status = 'offline'; return render(); }
+    const [from, to] = coachRange();
+    const [list, share] = await Promise.all([api('GET', `/api/workouts?from=${from}&to=${to}`), api('GET', '/api/share')]);
+    coach.workouts = {};
+    for (const w of (list.data && list.data.workouts) || []) coach.workouts[w.date] = w;
+    coach.share = share.data && share.data.path;
+    coach.status = 'in';
+  } catch (e) { coach.status = 'offline'; }
+  render();
+}
+
+function viewCoach() {
+  if (coach.status === 'unknown') { coachLoad(); return `<h1>Coach</h1><div class="card mute">Loading…</div>`; }
+  if (coach.status === 'offline') return `<h1>Coach</h1><div class="card"><strong>Workouts need the tracker server.</strong><div class="mute small" style="margin-top:6px">This address only hosts the app files. Posting workouts works once the app runs on its own server (with the API and database). Your diet tracking here is unaffected.</div><button style="margin-top:10px" data-act="wretry">Try again</button></div>`;
+  const msg = coach.msg ? `<div class="note" style="margin-bottom:12px">${esc(coach.msg)}</div>` : '';
+  if (coach.status === 'login') return `<h1>Coach</h1>${msg}<div class="card"><h2>Log in</h2><label for="w-pass">Coach password</label><input id="w-pass" type="password" autocomplete="current-password"><button class="primary" style="margin-top:10px;width:100%" data-act="wlogin">Log in</button></div>`;
+
+  const link = coach.share ? location.origin + coach.share : '';
+  let h = `<h1>Coach</h1>${msg}<div class="card"><h2>Trainee link</h2><div class="small mute" style="margin-bottom:8px">Anyone with this link sees today's and tomorrow's workout, nothing else.</div>
+    <input readonly value="${esc(link)}" id="w-link"><div class="row" style="margin-top:8px"><button class="primary grow" data-act="wsharecopy">Copy link</button><button class="grow" data-act="wsharerotate">Reset link</button></div></div>`;
+  h += `<div class="card"><h2>Next 14 days</h2>`;
+  for (let i = 0; i < 14; i++) {
+    const d = addDays(today(), i), w = coach.workouts[d];
+    const label = (i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : parse(d).toLocaleDateString('en-US', {weekday:'short'})) + ' · ' + parse(d).toLocaleDateString('en-US', {month:'short', day:'numeric'});
+    if (coach.editing === d) {
+      const prev = coach.workouts[addDays(d, -7)];
+      h += `<div class="entry" style="display:block"><div class="meal" style="margin-top:4px">${esc(label)}</div>
+        <label for="wo-title">Title</label><input id="wo-title" maxlength="120" value="${esc(w ? w.title : '')}" placeholder="e.g. Engine day">
+        <label for="wo-body" style="margin-top:8px">Workout</label><textarea id="wo-body" maxlength="5000" style="min-height:160px" placeholder="Warm-up&#10;Strength&#10;WOD&#10;Cool-down">${esc(w ? w.body : '')}</textarea>
+        <div class="row" style="margin-top:8px"><button class="primary grow" data-act="wsave" data-id="${d}">Save</button><button class="grow" data-act="wcancel">Cancel</button></div>
+        <div class="row" style="margin-top:8px">${prev ? `<button class="grow" data-act="wcopy" data-id="${d}">Copy from ${esc(parse(addDays(d, -7)).toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'}))}</button>` : ''}${w ? `<button class="grow" style="color:var(--bad)" data-act="wdel" data-id="${d}">Delete</button>` : ''}</div></div>`;
+    } else {
+      h += `<div class="entry"><span class="n"><span class="small mute">${esc(label)}</span><br>${w ? esc(w.title) : '<span class="mute">Nothing posted</span>'}</span><button data-act="wedit" data-id="${d}">${w ? 'Edit' : 'Add'}</button></div>`;
+    }
+  }
+  h += `</div><button data-act="wlogout" style="width:100%;margin-bottom:12px">Log out</button>`;
+  return h;
+}
+
+async function coachAction(act, id) {
+  coach.msg = '';
+  if (act === 'wretry') { coach.status = 'unknown'; return render(); }
+  if (act === 'wlogin') {
+    const r = await api('POST', '/api/login', {password:$('#w-pass').value});
+    if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Login failed.'; return render(); }
+    return coachLoad();
+  }
+  if (act === 'wlogout') { await api('POST', '/api/logout'); coach.status = 'login'; return render(); }
+  if (act === 'wedit') { coach.editing = id; return render(); }
+  if (act === 'wcancel') { coach.editing = null; return render(); }
+  if (act === 'wcopy') {
+    const prev = coach.workouts[addDays(id, -7)];
+    if (prev) { $('#wo-title').value = prev.title; $('#wo-body').value = prev.body; }
+    return;
+  }
+  if (act === 'wsave') {
+    const r = await api('PUT', '/api/workouts/' + id, {title:$('#wo-title').value, body:$('#wo-body').value});
+    if (r.status === 401) { coach.status = 'login'; coach.msg = 'Your session expired. Log in again; your text was not saved.'; return render(); }
+    if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not save.'; return render(); }
+    coach.workouts[id] = r.data; coach.editing = null; coach.msg = 'Saved.'; return render();
+  }
+  if (act === 'wdel') {
+    if (!confirm('Delete this workout?')) return;
+    const r = await api('DELETE', '/api/workouts/' + id);
+    if (!r.ok && r.status !== 404) { coach.msg = (r.data && r.data.error) || 'Could not delete.'; return render(); }
+    delete coach.workouts[id]; coach.editing = null; return render();
+  }
+  if (act === 'wsharecopy') {
+    try { await navigator.clipboard.writeText($('#w-link').value); coach.msg = 'Link copied.'; }
+    catch (e) { $('#w-link').select(); coach.msg = 'Select the link and copy it.'; }
+    return render();
+  }
+  if (act === 'wsharerotate') {
+    if (!confirm('Reset the trainee link? The old link stops working and you will need to send the new one.')) return;
+    const r = await api('POST', '/api/share/rotate');
+    if (r.ok) { coach.share = r.data.path; coach.msg = 'New link created. Send it to your trainees.'; }
+    return render();
+  }
+}
+
 function viewSettings() {
   const s = S.settings;
   const fld = (k, label, step) => `<div><label for="s-${k}">${label}</label><input id="s-${k}" data-setting="${k}" inputmode="decimal" value="${s[k]}"></div>`;
@@ -522,8 +621,8 @@ function render() {
   const app = $('#app');
   const keep = document.activeElement && document.activeElement.id;
   const scroll = window.scrollY;
-  let body = ui.tab === 'plan' ? viewPlan() : ui.tab === 'today' ? viewToday() : ui.tab === 'week' ? viewWeek() : viewSettings();
-  app.innerHTML = body + `<nav><button data-act="tab" data-id="plan" class="${ui.tab === 'plan' ? 'on' : ''}">Plan</button><button data-act="tab" data-id="today" class="${ui.tab === 'today' ? 'on' : ''}">Today</button><button data-act="tab" data-id="week" class="${ui.tab === 'week' ? 'on' : ''}">Progress</button><button data-act="tab" data-id="settings" class="${ui.tab === 'settings' ? 'on' : ''}">Settings</button></nav>`;
+  let body = ui.tab === 'plan' ? viewPlan() : ui.tab === 'today' ? viewToday() : ui.tab === 'week' ? viewWeek() : ui.tab === 'coach' ? viewCoach() : viewSettings();
+  app.innerHTML = body + `<nav><button data-act="tab" data-id="plan" class="${ui.tab === 'plan' ? 'on' : ''}">Plan</button><button data-act="tab" data-id="today" class="${ui.tab === 'today' ? 'on' : ''}">Today</button><button data-act="tab" data-id="week" class="${ui.tab === 'week' ? 'on' : ''}">Progress</button><button data-act="tab" data-id="coach" class="${ui.tab === 'coach' ? 'on' : ''}">Coach</button><button data-act="tab" data-id="settings" class="${ui.tab === 'settings' ? 'on' : ''}">Settings</button></nav>`;
   window.scrollTo(0, scroll);
   if (keep && keep.startsWith('qa-')) { const el = document.getElementById(keep); if (el) el.focus(); }
 }
@@ -542,6 +641,7 @@ function onClick(ev) {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
   const act = el.dataset.act, id = el.dataset.id, n = el.dataset.n;
+  if (COACH_ACTS.has(act)) { coachAction(act, id); return; }
   if (act === 'tab') { ui.tab = id; ui.pick = null; render(); window.scrollTo(0, 0); }
   else if (act === 'day') { ui.date = addDays(ui.date, Number(n)); ui.pick = null; render(); }
   else if (act === 'water') { edit(ui.date, d => { d.water = Math.max(0, d.water + Number(n)); }); render(); }

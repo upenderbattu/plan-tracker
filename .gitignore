@@ -1,3 +1,4 @@
 .DS_Store
 *.json.bak
 plan-tracker-backup-*.json
+.env

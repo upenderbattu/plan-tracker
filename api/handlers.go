@@ -1,0 +1,265 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"mime"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// App holds dependencies for the HTTP handlers.
+type App struct {
+	store        *Store
+	coachHash    []byte
+	tz           *time.Location
+	secureCookie bool
+	trustProxy   bool
+	staticDir    string
+	limiter      *limiter
+	log          *slog.Logger
+	now          func() time.Time
+}
+
+const dateLayout = "2006-01-02"
+
+func (a *App) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) }) //nolint:errcheck
+	mux.HandleFunc("GET /readyz", a.readyz)
+
+	mux.HandleFunc("POST /api/login", a.login)
+	mux.HandleFunc("POST /api/logout", a.logout)
+	mux.HandleFunc("GET /api/me", a.coach(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]bool{"coach": true})
+	}))
+	mux.HandleFunc("GET /api/workouts", a.coach(a.listWorkouts))
+	mux.HandleFunc("PUT /api/workouts/{date}", a.coach(a.putWorkout))
+	mux.HandleFunc("DELETE /api/workouts/{date}", a.coach(a.deleteWorkout))
+	mux.HandleFunc("GET /api/share", a.coach(a.getShare))
+	mux.HandleFunc("POST /api/share/rotate", a.coach(a.rotateShare))
+
+	// Trainee side: no login, just the private link.
+	mux.HandleFunc("GET /api/w/{token}", a.publicWorkouts)
+	mux.HandleFunc("GET /w/{token}", a.traineePage)
+
+	mux.Handle("GET /", a.static())
+	return a.instrument(securityHeaders(mux))
+}
+
+func (a *App) readyz(w http.ResponseWriter, r *http.Request) {
+	if err := a.store.Ping(r.Context()); err != nil {
+		a.log.Warn("readiness check failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	w.Write([]byte("ok\n")) //nolint:errcheck
+}
+
+func (a *App) today() time.Time {
+	n := a.now().In(a.tz)
+	return time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, a.tz)
+}
+
+func validDate(s string) (time.Time, bool) {
+	t, err := time.Parse(dateLayout, s)
+	return t, err == nil && t.Format(dateLayout) == s
+}
+
+func (a *App) listWorkouts(w http.ResponseWriter, r *http.Request) {
+	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
+	if from == "" {
+		from = a.today().Format(dateLayout)
+	}
+	if to == "" {
+		f, _ := validDate(from)
+		to = f.AddDate(0, 0, 13).Format(dateLayout)
+	}
+	f, ok1 := validDate(from)
+	t, ok2 := validDate(to)
+	if !ok1 || !ok2 || t.Before(f) {
+		writeError(w, http.StatusBadRequest, "from and to must be YYYY-MM-DD with from <= to")
+		return
+	}
+	if t.Sub(f) > 92*24*time.Hour {
+		writeError(w, http.StatusBadRequest, "range is limited to 92 days")
+		return
+	}
+	list, err := a.store.ListWorkouts(r.Context(), from, to)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"workouts": list})
+}
+
+func (a *App) putWorkout(w http.ResponseWriter, r *http.Request) {
+	day := r.PathValue("date")
+	if _, ok := validDate(day); !ok {
+		writeError(w, http.StatusBadRequest, "date must be YYYY-MM-DD")
+		return
+	}
+	var in struct {
+		Title string `json:"title"`
+		Body  string `json:"body"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	in.Title, in.Body = strings.TrimSpace(in.Title), strings.TrimSpace(in.Body)
+	if n := utf8.RuneCountInString(in.Title); n < 1 || n > 120 {
+		writeError(w, http.StatusBadRequest, "title must be 1-120 characters")
+		return
+	}
+	if utf8.RuneCountInString(in.Body) > 5000 {
+		writeError(w, http.StatusBadRequest, "workout text is limited to 5000 characters")
+		return
+	}
+	saved, err := a.store.PutWorkout(r.Context(), day, in.Title, in.Body)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (a *App) deleteWorkout(w http.ResponseWriter, r *http.Request) {
+	day := r.PathValue("date")
+	if _, ok := validDate(day); !ok {
+		writeError(w, http.StatusBadRequest, "date must be YYYY-MM-DD")
+		return
+	}
+	found, err := a.store.DeleteWorkout(r.Context(), day)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "no workout that day")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *App) getShare(w http.ResponseWriter, r *http.Request) {
+	tok, err := a.store.ShareToken(r.Context())
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"path": "/w/" + tok})
+}
+
+func (a *App) rotateShare(w http.ResponseWriter, r *http.Request) {
+	tok, err := a.store.RotateShare(r.Context())
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"path": "/w/" + tok})
+}
+
+type dayView struct {
+	Date    string   `json:"date"`
+	Workout *Workout `json:"workout"`
+}
+
+// publicWorkouts is everything a trainee can ever see: today's and tomorrow's workout.
+func (a *App) publicWorkouts(w http.ResponseWriter, r *http.Request) {
+	ok, err := a.store.ShareValid(r.Context(), r.PathValue("token"))
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusNotFound, "this link is no longer active, ask your coach for the new one")
+		return
+	}
+	out := map[string]dayView{}
+	for key, offset := range map[string]int{"today": 0, "tomorrow": 1} {
+		d := a.today().AddDate(0, 0, offset).Format(dateLayout)
+		wo, err := a.store.GetWorkout(r.Context(), d)
+		if err != nil {
+			a.serverError(w, r, err)
+			return
+		}
+		out[key] = dayView{Date: d, Workout: wo}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *App) traineePage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeFile(w, r, filepath.Join(a.staticDir, "w.html"))
+}
+
+func (a *App) static() http.Handler {
+	fs := http.FileServer(http.Dir(a.staticDir))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Small app, frequent deploys: always revalidate so phones get new code.
+		w.Header().Set("Cache-Control", "no-cache")
+		switch {
+		case r.URL.Path == "/":
+			http.ServeFile(w, r, filepath.Join(a.staticDir, "index.html"))
+		case strings.HasSuffix(r.URL.Path, "/"):
+			// Never fall back to a directory listing.
+			http.NotFound(w, r)
+		default:
+			fs.ServeHTTP(w, r)
+		}
+	})
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		// no-referrer keeps the trainee token out of Referer headers.
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// decodeJSON reads a small JSON body. Requiring application/json also blocks
+// cross-site form posts, since browsers cannot send that type without CORS.
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mt != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "send JSON with Content-Type: application/json")
+		return false
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request too large")
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid JSON")
+		}
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v) //nolint:errcheck
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func (a *App) serverError(w http.ResponseWriter, r *http.Request, err error) {
+	a.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	writeError(w, http.StatusInternalServerError, "something went wrong")
+}
