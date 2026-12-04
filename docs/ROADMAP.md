@@ -1,0 +1,116 @@
+# Plan tracker roadmap
+
+Written 2026-12-03 after step 2. Each step lists what gets built, what "done" means, what you can talk about in interviews, and what you have to do yourself. One step is roughly one evening session unless noted.
+
+## Where we are
+
+| Step | Status |
+| --- | --- |
+| 1. Plan tab (front end) | Done, live on Netlify |
+| 2. Go API + Postgres, Coach tab, trainee link, CI (tests, Trivy, multi-arch image to GHCR) | Done, runs locally with `docker compose up`; not deployed yet |
+| 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | Next |
+| 4. Observability and SLOs | After 3 |
+| 5. Diet sync through the API | After 4 |
+| 6. Chaos, incidents, postmortems | After 5 |
+
+## Decisions you need to make before step 3
+
+1. **Oracle Cloud sign-up.** Needs a card for identity checks; Always Free resources are not charged. Your **home region is permanent** for Always Free, so pick one close to you (for example `us-ashburn-1`). Free Arm capacity is sometimes "out of host capacity"; we retry or try another availability domain.
+2. **Domain for HTTPS.** Option A: free subdomain from DuckDNS (`something.duckdns.org`), $0. Option B: your own domain, about $10 a year (Cloudflare Registrar sells at cost). B looks better on a portfolio and avoids depending on a free DNS service. Either works with Let's Encrypt.
+3. **Where alerts go.** ntfy (free phone push, recommended), Telegram bot, or email.
+4. **Admin access.** I recommend Tailscale (you already use it): SSH and the Kubernetes API reachable only over your tailnet, nothing but 80/443 open to the internet.
+
+## Step 3: platform on Oracle Cloud (about 5 sessions)
+
+Goal: the app and API live at `https://<your-domain>`, deployed by Argo CD from git, with backups.
+
+### 3a. Infrastructure with Terraform (1 session)
+
+- `infra/oci/`: VCN, public subnet, security list (only 80/443 inbound), one Ampere A1 VM (4 OCPU, 24 GB, Ubuntu), cloud-init that installs Tailscale and k3s.
+- Terraform state in OCI Object Storage (S3-compatible, free tier), not on your laptop.
+- A $1 budget alert on the tenancy so any accidental paid resource is caught.
+- Automatic OS security updates (unattended-upgrades) from day one; k3s upgrades later through the system-upgrade-controller.
+- CI for infra: `terraform fmt -check`, `validate`, and a Trivy config scan of the Terraform on every pull request.
+- **You do:** create the OCI account, an API signing key, and a Tailscale auth key; paste them into a local, git-ignored `terraform.tfvars`.
+- **Done when:** `terraform apply` creates the VM, `kubectl get nodes` works over Tailscale, and port 22/6443 are closed on the public IP.
+- **Interview topics:** IaC, state and locking, plan vs apply, drift, least-privilege networking, cloud-init.
+
+### 3b. Cluster add-ons via GitOps (1 session)
+
+- Install Argo CD with Helm, then everything else as Argo CD Applications ("app of apps") from `deploy/` in this repo: cert-manager + Let's Encrypt issuer, Sealed Secrets, CloudNativePG operator. k3s already ships Traefik (ingress) and a NetworkPolicy controller.
+- Argo CD reads this private repo with a read-only deploy key.
+- **Done when:** Argo CD shows all apps Healthy/Synced, and a test certificate is issued (staging issuer first, to avoid Let's Encrypt rate limits).
+- **Interview topics:** GitOps (pull vs push), drift detection, operators/CRDs, cert-manager and ACME challenges.
+
+### 3c. Database with CloudNativePG (1 session)
+
+- One Postgres instance (single node, so no real HA; be honest about that), daily base backups plus WAL archiving to OCI Object Storage.
+- **Restore drill:** restore into a new cluster from the backup and check the workouts are there. A backup is only real once restored.
+- **Done when:** a scheduled backup exists in the bucket and the restore drill passes.
+- **Interview topics:** StatefulSets and PVCs, operators, RPO/RTO, point-in-time recovery, why "backups untested = no backups".
+
+### 3d. The app on the cluster (1 session)
+
+- First, fix review issues 1 and 2 below (client IP behind Traefik, inline scripts), since the app is about to face the internet.
+- Helm chart `deploy/charts/plan-tracker`: Deployment (2 replicas, rolling update with maxUnavailable 0), readiness/liveness probes, CPU/memory requests and limits, `securityContext` (non-root, read-only root filesystem, all capabilities dropped), PodDisruptionBudget, Service, Ingress with TLS, NetworkPolicy (only Traefik may reach the app; only the app may reach Postgres).
+- Secrets as SealedSecrets: `COACH_PASSWORD_HASH`, the GHCR pull secret (the image stays private because the app contains your plan).
+- Production settings: `COOKIE_SECURE=true` (HTTPS only), `TRUST_PROXY=true` (behind Traefik), `APP_TZ=America/New_York`.
+- **You do:** choose the real coach password (I never see it: you run `hash-password` and seal the hash yourself).
+- **Done when:** `https://<your-domain>` serves the app with a valid certificate, you can log in on the Coach tab, and the trainee link works from a phone on mobile data.
+- **Interview topics:** probes and their failure modes, requests vs limits and OOMKills, rolling updates, PDBs, pod security, NetworkPolicy.
+
+### 3e. Hands-off releases and the move off Netlify (1 session)
+
+- Fix review issues 5 and 6: scan the pushed multi-arch image and deploy it by digest.
+- Release flow: CI builds `sha-<commit>`, then commits that tag into `deploy/` values; Argo CD syncs it. Rollback = `git revert`. (The bump commit only touches `deploy/`, so it doesn't retrigger the image build.)
+- CI for manifests: `helm lint` and `kubeconform` on every pull request, plus Dependabot for Go modules, GitHub Actions and the base images.
+- **Cutover:** on the Netlify site, Settings → Export backup on your phone; open the new address, Import backup, add it to the home screen. Send your 3 trainees the link from the Coach tab. Then retire the Netlify deploy workflow.
+- **Done when:** a push to `main` reaches production with no manual step, a bad image is rolled back by a `git revert`, and your phone runs from the new address with its history intact.
+- **Interview topics:** GitOps release flow, image provenance and pinning by digest, supply-chain scanning, rollback strategy.
+
+## Step 4: observability and SLOs (about 2 sessions)
+
+- kube-prometheus-stack (Prometheus, Alertmanager, Grafana) and Loki for logs, all through Argo CD. The VM has room (24 GB).
+- A ServiceMonitor scrapes the app's metrics port (already built: requests and latency by route).
+- **SLOs:** trainee page availability 99.5% over 30 days; 95% of API requests under 300 ms. Multi-window burn-rate alerts, not "CPU high".
+- An **external** uptime check (free UptimeRobot or Grafana Cloud synthetic) so you hear about it when the whole VM is down, which in-cluster monitoring can't tell you.
+- Alerts to the channel you picked (ntfy recommended).
+- **Done when:** a Grafana dashboard shows the SLOs, and stopping the app pages your phone within 5 minutes.
+- **Interview topics:** SLI vs SLO vs SLA, error budgets, burn rates, the four golden signals, cardinality (why routes, not paths, are labels).
+
+## Step 5: diet sync (about 2 sessions)
+
+- API: your days, entries and settings stored per day (`days(date, data jsonb, updated_at)`), behind your coach login.
+- App: keep working offline; queue changes and sync when online; last write wins per day, by `updated_at`.
+- One-time import of your phone's existing local data, after an export backup.
+- **Done when:** a meal logged on your phone shows on your Mac, and airplane mode on the phone loses nothing.
+- **Interview topics:** offline-first design, conflict resolution, idempotent APIs, schema migrations on a live system.
+
+## Step 6: chaos, incidents and postmortems (ongoing)
+
+- Planned failures, one at a time: kill the app pod, fill Postgres's disk, expire the TLS certificate, break NetworkPolicy, ship a bad image, reboot the VM.
+- The big one: **destroy the VM and rebuild everything** from Terraform, Argo CD and the database backup, timing it. This proves the "about an hour" recovery claim.
+- For each: did the alert fire, did your sre-agent-lab triage agent find the cause, how long to recover. Write a one-page postmortem (timeline, impact, root cause, what changes).
+- **Done when:** three postmortems written; each led to a fix, an alert or a runbook.
+- **Interview topics:** this becomes your "tell me about an incident" answer, with real numbers.
+
+## Issues found while reviewing step 2
+
+1. **Spoofable client IP behind Traefik.** With `TRUST_PROXY=true` the login rate limiter takes the *first* `X-Forwarded-For` entry, which the client controls. It must take the address Traefik appended (the last hop). Fix in 3d, before going live.
+2. **Inline scripts force `script-src 'unsafe-inline'` in the CSP.** Move the app's JavaScript into `app.js` so the CSP can drop it. Fix in 3d.
+3. **The rate limiter is per pod.** With 2 replicas, an attacker gets 10 tries a minute instead of 5. Fine at this scale; noted rather than fixed.
+4. **Readiness depends on the database.** If Postgres is down, every pod goes unready and even the static app stops loading. Decide: keep (simple, honest) or split readiness so static pages keep serving. Good interview discussion either way.
+5. **Only the amd64 image is scanned;** the arm64 image (the one Oracle runs) is built from the same code but not scanned. Scan the pushed image by digest instead. Fix in 3e.
+6. **Deploy by digest, not the `:main` tag,** so what runs is exactly what was scanned. Fix in 3e.
+7. **Test coverage is 66.6%.** Add tests for the store's error paths and the migration runner. Any time.
+
+## Risks to know about
+
+- **Single VM, single Postgres:** a VM failure means downtime until it is rebuilt. Terraform plus tested backups make that a rebuild of about an hour, not a loss of data. That trade-off is fine for 4 users, and worth saying out loud in interviews.
+- **Oracle may reclaim idle Always Free instances.** As I understand their policy, a free instance can be reclaimed when its CPU, network and memory use all stay low (around 20%) for a week, and a 4-user app on a 24 GB VM may well sit below that. The usual fix is upgrading the account to Pay As You Go: Always Free resources stay $0 and the reclaim rule no longer applies, with the $1 budget alert catching anything paid. I'll check Oracle's current wording before we rely on it.
+- **Free-tier limits change.** The 4 OCPU / 24 GB Arm allowance is what I last knew; we confirm it in the console before writing Terraform.
+- **Your phone's data lives per web address.** Every move of the app (Netlify to your domain) needs an export and import until step 5's sync exists.
+
+## Tomorrow
+
+Start with the four decisions above, then 3a. Have ready: a card for Oracle sign-up, and about 30 minutes for the account and key setup that only you can do.
