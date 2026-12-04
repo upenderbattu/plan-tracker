@@ -65,6 +65,18 @@ th{color:var(--mute);font-weight:600;font-size:12px}
 .good{color:var(--ok)}.warnc{color:var(--warn)}.badc{color:var(--bad)}
 .note{background:var(--bg);border:1px dashed var(--line);border-radius:10px;padding:10px;font-size:14px}
 svg text{fill:var(--mute);font-size:10px}
+.plan{padding:4px 14px}
+.pi{display:flex;align-items:flex-start;gap:10px;padding:11px 0;border-top:1px solid var(--line)}
+.pi:first-child{border-top:none}
+.pt{width:62px;flex:none;font-size:13px;font-weight:600;color:var(--mute);padding-top:2px}
+.ptitle{font-weight:600}
+.pi.info .ptitle{font-weight:500;color:var(--mute)}
+.pi.done .ptitle{color:var(--mute);text-decoration:line-through}
+.pi.next{background:color-mix(in srgb,var(--brand) 10%,transparent);margin:0 -14px;padding:11px 14px;border-radius:10px}
+.tag{display:inline-block;font-size:11px;font-weight:700;color:var(--brand-ink);background:var(--brand);border-radius:999px;padding:1px 8px;margin-left:4px;vertical-align:middle;text-decoration:none}
+.tag.late{background:var(--warn);color:#fff}
+button.tick{flex:none;width:36px;height:36px;min-height:0;padding:0;border-radius:50%;border:2px solid var(--line);font-size:18px;font-weight:700;line-height:1}
+button.tick.on{background:var(--ok);border-color:var(--ok);color:#fff}
 </style>
 </head>
 <body>
@@ -89,6 +101,7 @@ const F = {
   walnut:{n:'Walnuts, 15 g',k:98,p:2.3,c:2,f:9.8,s:.9,fi:1},
   psy:{n:'Psyllium husk, 5 g',k:15,p:0,c:3,f:0,s:0,fi:4},
   rice:{n:'Rice + quinoa, cooked, 150 g',k:188,p:5,c:36,f:1.8,s:.4,fi:2.5},
+  rice100:{n:'Rice + quinoa, cooked, 100 g (rest day)',k:125,p:3.3,c:24,f:1.2,s:.3,fi:1.7},
   lentil:{n:'Lentils / dal, cooked, 100 g',k:116,p:9,c:20,f:.4,s:.1,fi:8},
   veg250:{n:'Vegetables, 250 g',k:80,p:4,c:15,f:.5,s:.1,fi:6},
   oil14:{n:'Olive oil, 1 tbsp',k:120,p:0,c:0,f:14,s:1.9,fi:0},
@@ -128,6 +141,28 @@ const TRAIN = ['Rest','CrossFit','Zone 2','4 x 4 intervals'];
 const LIGHT_DAYS = ['Rest','Zone 2'];
 const DEFAULTS = {kcal:2100, p:135, c:205, f:80, s:15, fi:45, w:3.0, rest:150, sw:74, gw:70};
 
+/* ---------- daily plan (from "Strict Health & Performance Plan, Dec 2026") ---------- */
+// Weekly schedule, indexed by getDay() (0 = Sunday). Times are 'H:MM'.
+const WEEK = [
+  {wake:'6:30', train:'Zone 2', trainAt:'8:00', rest:true, trainNote:'45-50 min bike, rower, incline walk or easy run at 120-140 bpm'},
+  {wake:'5:45', sham:'5:55', shake:'6:30', train:'CrossFit', trainAt:'7:00'},
+  {wake:'5:00', shake:'5:25', train:'CrossFit', trainAt:'6:00', sham:'7:45'},
+  {wake:'5:45', sham:'5:55', shake:'6:30', train:'Zone 2', trainAt:'7:00', rest:true, trainNote:'45-50 min bike, rower, incline walk or easy run at 120-140 bpm'},
+  {wake:'5:00', shake:'5:25', train:'CrossFit', trainAt:'6:00', sham:'7:45'},
+  {wake:'5:45', sham:'5:55', shake:'6:30', train:'CrossFit', trainAt:'7:00'},
+  {wake:'6:00', sham:'6:15', shake:'7:30', train:'4 x 4 intervals', trainAt:'8:00', trainNote:'10 min warm-up, 4 x 4 min hard (165-175 bpm) with 3 min easy, 5 min cool-down'}
+];
+// Protein rotation: [lunch food, lunch label, dinner food, dinner label], indexed by getDay().
+const ROTATION = [
+  ['fish120', 'Wild salmon 120 g', 'tilapia', 'Tilapia 150 g (or tofu 150 g)'],
+  ['fish120', 'Wild salmon 120 g', 'fish100', 'Steelhead trout 100 g'],
+  ['tofu200', 'Tofu 200 g', 'egg', '1 whole egg + 3 whites, scrambled'],
+  ['fish120', 'Steelhead trout 120 g', 'sardine', 'Sardines, 1 can (90 g)'],
+  ['tempeh120', 'Tempeh 120 g', 'egg', '1 whole egg + 3 whites, scrambled'],
+  ['fish120', 'Wild salmon 120 g', 'tofu150', 'Tofu 150 g'],
+  ['tofu200', 'Tofu 200 g (or tempeh)', 'fish100', 'Wild salmon 100 g']
+];
+
 /* ---------- small helpers ---------- */
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -158,7 +193,7 @@ function load() {
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { storageOK = false; } }
 
 let S = load();
-const ui = {tab:'today', date:today(), pick:null, msg:''};
+const ui = {tab:'plan', date:today(), pick:null, msg:''};
 
 const blank = () => ({entries:[], supps:{}, water:0, weight:'', waist:'', train:'', notes:''});
 const getDay = d => S.days[d] || blank();
@@ -196,6 +231,113 @@ function bar(label, val, target, unit, opts = {}) {
   else if (opts.kcal) cls = val > target * 1.1 ? 'bad' : '';
   const d = opts.d || 0;
   return `<div class="m"><div class="row between small"><span>${label}</span><span class="mute">${fmt(val, d)} / ${fmt(target, d)} ${unit}</span></div><div class="bar ${cls}"><i style="width:${pct}%"></i></div></div>`;
+}
+
+/* ---------- Plan tab ---------- */
+const mins = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const clock = t => { let [h, m] = t.split(':').map(Number); const ap = h < 12 ? 'am' : 'pm'; h = h % 12 || 12; return h + ':' + pad(m) + ' ' + ap; };
+const isRestPlan = d => !!WEEK[parse(d).getDay()].rest;
+
+// Foods for a meal. From the Plan tab on a rest day the plan's cut applies:
+// no banana in the shake and 100 g instead of 150 g of rice/quinoa at lunch.
+function mealFoods(m, d, choice, fromPlan) {
+  let ids = m.base.slice();
+  if (fromPlan && isRestPlan(d)) ids = ids.filter(id => id !== 'banana').map(id => id === 'rice' ? 'rice100' : id);
+  return choice ? ids.concat([choice]) : ids;
+}
+
+// The day's timeline. Each item lists what "done" means: a meal, supplements, water, training.
+function planItems(d) {
+  const w = WEEK[parse(d).getDay()], r = ROTATION[parse(d).getDay()];
+  const it = [];
+  it.push({id:'wake', t:w.wake, title:'Wake up', detail:'500 ml water, then 1 tsp haleem seeds in 300 ml warm water with half a lemon. Weigh yourself after the toilet, before water.', supps:['haleem'], water:800, weight:true});
+  if (w.sham) it.push({id:'sham', t:w.sham, title:'Shambhavi', detail:'About 21 min on an empty stomach. Until initiation: 10 min sitting with attention on the breath.', info:true});
+  if (w.shake) it.push({id:'shake', t:w.shake, title:'Pre-workout shake', detail:'Whey isolate 20 g, collagen 10 g' + (w.rest ? '. Rest day: skip the banana.' : ', banana 100 g.'), meal:'pre'});
+  it.push({id:'train', t:w.trainAt, title:w.train, detail:w.trainNote || 'Class as programmed.', train:w.train});
+  it.push({id:'oral', t:'8:30', title:'Brush and scrape tongue', detail:'At least 30 min after the lemon water.', info:true});
+  it.push({id:'bf', t:'9:00', title:'Breakfast + supplements', detail:'Overnight oats 50 g with chia, flax, hemp, cottage cheese, soy milk, blueberries, walnuts. Then D3 + K2, vitamin C, plant sterols 1 g.', meal:'bf', supps:['d3k2', 'vitc', 'ster1']});
+  it.push({id:'psy1', t:'11:00', title:'Psyllium', detail:'5 g in 300 ml water, 2 h away from other supplements.', supps:['psy1']});
+  it.push({id:'lunch', t:'12:00', title:'Lunch: ' + r[1], detail:'Rice + quinoa ' + (w.rest ? '100 g (rest day)' : '150 g') + ', dal 100 g, vegetables 250 g, olive oil 1 tbsp. Then a 10-minute walk.', meal:'lunch', choice:r[0]});
+  it.push({id:'psy2', t:'16:30', title:'Psyllium', detail:'5 g in 300 ml water.', supps:['psy2']});
+  it.push({id:'dinner', t:'17:00', title:'Dinner: ' + r[3], detail:'Sweet potato 120 g, vegetables 250 g, olive oil 2 tsp, avocado 50 g. Plant sterols 1 g with it.', meal:'dinner', choice:r[2], supps:['ster2']});
+  it.push({id:'night', t:'21:00', title:'Golden milk + night supplements', detail:'Soy milk 200 ml with turmeric, black pepper, cinnamon. ZMO, magnesium bisglycinate, ashwagandha.', meal:'night', supps:['zmo', 'mg', 'ash']});
+  it.push({id:'pm', t:'21:15', title:'Floss, brush, scrape; skin routine', detail:'Retinoid on dry skin, then moisturizer. Minoxidil on the scalp.', info:true});
+  it.push({id:'sleep', t:'21:30', title:'Lights out', detail:'Screens off at 8:45 pm.', info:true});
+  return it.sort((a, b) => mins(a.t) - mins(b.t));
+}
+
+const mealName = id => MEALS.find(x => x.id === id).name;
+function itemDone(day, x) {
+  if (x.info) return false;
+  if (x.meal && !day.entries.some(e => e.meal === mealName(x.meal))) return false;
+  if (x.supps && !x.supps.every(s => day.supps[s])) return false;
+  if (x.train && day.train !== x.train) return false;
+  return true;
+}
+
+function setSupp(d, id, on) {
+  const x = SUPPS.find(q => q.id === id);
+  d.supps[id] = on;
+  if (x.food) {
+    d.entries = d.entries.filter(e => e.src !== id);
+    if (on) { const f = F[x.food]; d.entries.push({id:uid(), meal:'Psyllium', name:f.n, k:f.k, p:f.p, c:f.c, f:f.f, s:f.s, fi:f.fi, src:id}); }
+  }
+}
+
+// One tap logs everything in an item; a second tap undoes it.
+function togglePlanItem(itemId) {
+  const x = planItems(ui.date).find(q => q.id === itemId);
+  if (!x || x.info) return;
+  const done = itemDone(getDay(ui.date), x);
+  edit(ui.date, d => {
+    if (x.supps) for (const s of x.supps) setSupp(d, s, !done);
+    if (x.water) d.water = Math.max(0, d.water + (done ? -x.water : x.water));
+    if (x.train) d.train = done ? '' : x.train;
+    if (x.meal) {
+      const name = mealName(x.meal);
+      if (done) d.entries = d.entries.filter(e => e.meal !== name);
+      else if (!d.entries.some(e => e.meal === name)) {
+        for (const id of mealFoods(MEALS.find(m => m.id === x.meal), ui.date, x.choice, true)) {
+          const f = F[id];
+          d.entries.push({id:uid(), meal:name, name:f.n, k:f.k, p:f.p, c:f.c, f:f.f, s:f.s, fi:f.fi, src:null});
+        }
+      }
+    }
+  });
+}
+
+function viewPlan() {
+  const d = ui.date, day = getDay(d), w = WEEK[parse(d).getDay()];
+  const isToday = d === today();
+  const items = planItems(d);
+  const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
+  // "Next" = the first trackable item not done yet that isn't more than 90 min overdue.
+  const next = isToday ? items.find(x => !x.info && !itemDone(day, x) && mins(x.t) >= nowM - 90) : null;
+  const trackable = items.filter(x => !x.info), doneN = trackable.filter(x => itemDone(day, x)).length;
+  const t = totals(day), kt = kcalTarget(day);
+  const label = (isToday ? 'Today, ' : '') + parse(d).toLocaleDateString('en-US', {weekday:'long', month:'short', day:'numeric'});
+  let h = `<div class="row between" style="margin-bottom:10px"><button data-act="day" data-n="-1" aria-label="Previous day">‹</button><strong>${esc(label)}</strong><button data-act="day" data-n="1" aria-label="Next day">›</button></div>`;
+  h += `<div class="card"><div class="row between"><div><div class="mute small">${esc(w.train)}${w.rest ? ' · rest-day calories' : ''}</div><strong>${doneN} of ${trackable.length} done</strong></div><div style="text-align:right"><strong>${fmt(t.k)} / ${fmt(kt)} kcal</strong><div class="mute small">${fmt(t.p)} / ${fmt(S.settings.p)} g protein</div></div></div>`;
+  h += `<div class="bar" style="margin-top:10px"><i style="width:${Math.round(doneN / trackable.length * 100)}%"></i></div></div>`;
+  h += `<div class="card plan">`;
+  for (const x of items) {
+    const done = itemDone(day, x), isNext = next && next.id === x.id;
+    const late = isToday && !x.info && !done && !isNext && mins(x.t) < nowM - 90;
+    h += `<div class="pi${done ? ' done' : ''}${isNext ? ' next' : ''}${x.info ? ' info' : ''}">
+      <div class="pt">${clock(x.t)}</div>
+      <div class="grow"><div class="ptitle">${esc(x.title)}${isNext ? ' <span class="tag">Next</span>' : ''}${late ? ' <span class="tag late">Missed?</span>' : ''}</div>
+      <div class="small mute">${esc(x.detail)}</div>`;
+    if (x.weight) h += `<div class="row" style="margin-top:6px"><input id="f-weight" data-field="weight" inputmode="decimal" placeholder="Weight kg" value="${esc(day.weight)}" style="max-width:130px"></div>`;
+    if (x.choice && ui.pick === 'plan-' + x.meal) {
+      const m = MEALS.find(q => q.id === x.meal);
+      h += `<div class="chips">` + m.choices.map(c => `<button class="chip" data-act="addmeal" data-id="${m.id}" data-choice="${c}" data-plan="1">${esc(F[c].n)}</button>`).join('') + `<button class="chip" data-act="pick" data-id="">Cancel</button></div>`;
+    } else if (x.choice && !done) h += `<button class="x small" style="font-size:13px;padding:4px 0" data-act="pick" data-id="plan-${x.meal}">Swap protein</button>`;
+    h += `</div>`;
+    if (!x.info) h += `<button class="tick${done ? ' on' : ''}" data-act="plog" data-id="${x.id}" aria-label="${done ? 'Undo ' : 'Log '}${esc(x.title)}">${done ? '✓' : ''}</button>`;
+    h += `</div>`;
+  }
+  h += `</div><div class="mute small" style="margin:0 4px 12px">Tap a circle to log everything in that step (meal, supplements, water, training). Tap again to undo. Edit details on the Today tab.</div>`;
+  return h;
 }
 
 function viewToday() {
@@ -380,8 +522,8 @@ function render() {
   const app = $('#app');
   const keep = document.activeElement && document.activeElement.id;
   const scroll = window.scrollY;
-  let body = ui.tab === 'today' ? viewToday() : ui.tab === 'week' ? viewWeek() : viewSettings();
-  app.innerHTML = body + `<nav><button data-act="tab" data-id="today" class="${ui.tab === 'today' ? 'on' : ''}">Today</button><button data-act="tab" data-id="week" class="${ui.tab === 'week' ? 'on' : ''}">Progress</button><button data-act="tab" data-id="settings" class="${ui.tab === 'settings' ? 'on' : ''}">Settings</button></nav>`;
+  let body = ui.tab === 'plan' ? viewPlan() : ui.tab === 'today' ? viewToday() : ui.tab === 'week' ? viewWeek() : viewSettings();
+  app.innerHTML = body + `<nav><button data-act="tab" data-id="plan" class="${ui.tab === 'plan' ? 'on' : ''}">Plan</button><button data-act="tab" data-id="today" class="${ui.tab === 'today' ? 'on' : ''}">Today</button><button data-act="tab" data-id="week" class="${ui.tab === 'week' ? 'on' : ''}">Progress</button><button data-act="tab" data-id="settings" class="${ui.tab === 'settings' ? 'on' : ''}">Settings</button></nav>`;
   window.scrollTo(0, scroll);
   if (keep && keep.startsWith('qa-')) { const el = document.getElementById(keep); if (el) el.focus(); }
 }
@@ -406,9 +548,10 @@ function onClick(ev) {
   else if (act === 'pick') { ui.pick = id || null; render(); }
   else if (act === 'addmeal') {
     const m = MEALS.find(x => x.id === id);
-    const ids = m.base.concat(el.dataset.choice ? [el.dataset.choice] : []);
+    const ids = mealFoods(m, ui.date, el.dataset.choice, !!el.dataset.plan);
     ui.pick = null; addFoods(ids, m.name); render();
   }
+  else if (act === 'plog') { togglePlanItem(id); render(); }
   else if (act === 'del') { edit(ui.date, d => { d.entries = d.entries.filter(e => e.id !== id); }); render(); }
   else if (act === 'quick') {
     const g = k => num(document.getElementById('qa-' + k).value) || 0;
@@ -436,14 +579,8 @@ function onClick(ev) {
 function onChange(ev) {
   const el = ev.target;
   if (el.dataset.act === 'supp') {
-    const id = el.dataset.id, x = SUPPS.find(q => q.id === id), on = el.checked;
-    edit(ui.date, d => {
-      d.supps[id] = on;
-      if (x.food) {
-        d.entries = d.entries.filter(e => e.src !== id);
-        if (on) { const f = F[x.food]; d.entries.push({id:uid(), meal:'Psyllium', name:f.n, k:f.k, p:f.p, c:f.c, f:f.f, s:f.s, fi:f.fi, src:id}); }
-      }
-    });
+    const id = el.dataset.id, on = el.checked;
+    edit(ui.date, d => setSupp(d, id, on));
     render();
   } else if (el.dataset.field) {
     const f = el.dataset.field;
@@ -485,7 +622,7 @@ document.addEventListener('visibilitychange', () => {
 if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-window.__tracker = {S: () => S, F, MEALS, analysis, totals}; // for tests
+window.__tracker = {S: () => S, F, MEALS, analysis, totals, planItems, itemDone, ui}; // for tests
 })();
 </script>
 </body>
