@@ -1,0 +1,71 @@
+# promtool unit tests for the SLO and symptom alerts. Run (CI does):
+#   deploy/monitoring/tools/extract-rules.sh deploy/monitoring/manifests/slo-rules.yaml > rules.yaml
+#   promtool test rules deploy/monitoring/tools/slo-rules.test.yaml   (from the folder holding rules.yaml)
+rule_files: [rules.yaml]
+evaluation_interval: 30s
+tests:
+  # The app goes down at minute 10: the "page within 5 minutes" requirement.
+  - interval: 30s
+    input_series:
+      - series: 'probe_success{instance="https://plan.upenderbattu.com/readyz", job="probe/monitoring/plan-tracker-public"}'
+        values: '1x19 0x40'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PlanTrackerDown
+        exp_alerts: []
+      - eval_time: 13m30s
+        alertname: PlanTrackerDown
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: "https://plan.upenderbattu.com/readyz", job: probe/monitoring/plan-tracker-public}
+            exp_annotations:
+              summary: plan.upenderbattu.com is down
+              description: "Every check of https://plan.upenderbattu.com/readyz failed for 3 minutes (app, database, Traefik, TLS or DNS). Start with: kubectl -n plan-tracker get pods; the release-check and incident-triage skills."
+      # 1h window crosses 7.2% bad after ~4.3 min, plus for: 2m.
+      - eval_time: 17m30s
+        alertname: PlanTrackerAvailabilityBudgetBurnFast
+        exp_alerts:
+          - exp_labels: {severity: critical, slo: availability, instance: "https://plan.upenderbattu.com/readyz", job: probe/monitoring/plan-tracker-public}
+            exp_annotations:
+              summary: "plan-tracker availability SLO: error budget burning fast"
+              description: "SLO: 99.5% of synthetic checks of https://plan.upenderbattu.com/readyz succeed, over 30 days. At this rate the 30-day error budget is gone in about 2 days. Dashboard: Grafana, Plan tracker SLOs."
+
+  # One failed check in an hour is within budget: no page.
+  - interval: 30s
+    input_series:
+      - series: 'probe_success{instance="https://plan.upenderbattu.com/readyz"}'
+        values: '1x60 0 1x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: PlanTrackerAvailabilityBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: PlanTrackerDown
+        exp_alerts: []
+
+  # Latency: everything slow but only a handful of requests: the traffic guard holds.
+  - interval: 1m
+    input_series:
+      - series: 'plantracker_http_request_duration_seconds_bucket{route="/api/w/{token}", le="0.3"}'
+        values: '0x60'
+      - series: 'plantracker_http_request_duration_seconds_count{route="/api/w/{token}"}'
+        values: '0+0.1x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PlanTrackerLatencyBudgetBurnFast
+        exp_alerts: []
+
+  # Latency: busy and all slow: page.
+  - interval: 1m
+    input_series:
+      - series: 'plantracker_http_request_duration_seconds_bucket{route="/api/w/{token}", le="0.3"}'
+        values: '0x60'
+      - series: 'plantracker_http_request_duration_seconds_count{route="/api/w/{token}"}'
+        values: '0+5x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PlanTrackerLatencyBudgetBurnFast
+        exp_alerts:
+          - exp_labels: {severity: critical, slo: latency}
+            exp_annotations:
+              summary: "plan-tracker latency SLO: error budget burning fast"
+              description: "SLO: 95% of real requests (not probes or health checks) finish in under 300 ms, over 30 days. At this rate the 30-day error budget is gone in about 2 days. Dashboard: Grafana, Plan tracker SLOs."

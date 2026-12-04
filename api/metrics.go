@@ -20,7 +20,7 @@ var (
 	httpDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "plantracker_http_request_duration_seconds",
 		Help:    "HTTP request latency by route.",
-		Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5},
+		Buckets: []float64{.005, .01, .025, .05, .1, .25, .3, .5, 1, 2.5}, // .3 = the latency SLO threshold
 	}, []string{"route"})
 )
 

@@ -1,0 +1,17 @@
+# The availability SLI: every 30 s, a request to the public address, from inside
+# the cluster but through the public IP, so DNS, TLS, Traefik, the app and the
+# database (/readyz checks it) are all on the path. A trainee's page needs all of them.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: plan-tracker-public
+  namespace: monitoring
+spec:
+  interval: 30s
+  scrapeTimeout: 10s
+  module: http_2xx
+  prober:
+    url: blackbox.monitoring.svc:9115
+  targets:
+    staticConfig:
+      static: [https://plan.upenderbattu.com/readyz]

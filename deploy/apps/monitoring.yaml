@@ -1,0 +1,21 @@
+# Step 4: the probe, SLO rules and alerts, scrape configs and the SLO dashboard.
+# Wave 2: needs the Prometheus Operator's CRDs from kube-prometheus-stack.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:upenderbattu/plan-tracker.git
+    targetRevision: main
+    path: deploy/monitoring/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]

@@ -27,7 +27,8 @@ jobs:
           kubeconform -strict -summary -ignore-missing-schemas
           -schema-location default
           -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
-          deploy/bootstrap/root.yaml deploy/apps deploy/platform
+          deploy/bootstrap/root.yaml deploy/apps deploy/platform deploy/plan-tracker
+          deploy/monitoring/manifests deploy/monitoring/secrets
       - name: Lint and validate the app's Helm chart (as production renders it)
         run: |
           helm lint deploy/charts/plan-tracker -f deploy/charts/plan-tracker/values-prod.yaml
@@ -36,3 +37,19 @@ jobs:
           | kubeconform -strict -summary -ignore-missing-schemas \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+      - name: Generated monitoring files are up to date
+        run: |
+          python3 deploy/monitoring/tools/gen-slo-rules.py
+          python3 deploy/monitoring/tools/gen-dashboard.py
+          git diff --exit-code deploy/monitoring/manifests
+      - name: Alert rules pass promtool's checks and unit tests
+        run: |
+          curl -sSL https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/prometheus-${PROM_VERSION}.linux-amd64.tar.gz \
+            | tar xz --strip-components=1 prometheus-${PROM_VERSION}.linux-amd64/promtool
+          mkdir -p /tmp/rules
+          deploy/monitoring/tools/extract-rules.sh deploy/monitoring/manifests/slo-rules.yaml > /tmp/rules/rules.yaml
+          cp deploy/monitoring/tools/slo-rules.test.yaml /tmp/rules/
+          ./promtool check rules /tmp/rules/rules.yaml
+          cd /tmp/rules && "$GITHUB_WORKSPACE/promtool" test rules slo-rules.test.yaml
+        env:
+          PROM_VERSION: "3.16.0"

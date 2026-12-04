@@ -30,3 +30,8 @@ resources:
 
 # Which namespace Traefik runs in, so the NetworkPolicy lets only it in.
 ingressControllerNamespace: kube-system
+
+# Prometheus scrapes the metrics port (step 4). Needs the Prometheus Operator CRDs.
+serviceMonitor:
+  enabled: true
+  interval: 30s
