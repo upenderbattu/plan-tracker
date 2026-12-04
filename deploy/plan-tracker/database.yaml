@@ -1,0 +1,24 @@
+# The app's Postgres, run by CloudNativePG. One instance: the cluster has one
+# node, so a replica would add no real availability. Recovery is from backups
+# (daily base backup + continuous WAL archiving), proven by the restore drill.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: plan-db
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.12-minimal-trixie
+  bootstrap:
+    initdb:
+      database: plantracker
+      owner: plantracker # CNPG generates the password into Secret plan-db-app
+  storage:
+    size: 10Gi
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: oci-backups

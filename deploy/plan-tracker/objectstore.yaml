@@ -1,0 +1,32 @@
+# Where backups go: the private OCI bucket plan-tracker-pg-backups, through
+# Oracle's S3-compatible API, as the least-privilege user from
+# infra/oci/prod/backups.tf (credentials: pg-backup-s3.sealedsecret.yaml).
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: oci-backups
+spec:
+  # Keep enough to restore to any point in the last 14 days.
+  retentionPolicy: "14d"
+  configuration:
+    destinationPath: s3://plan-tracker-pg-backups/
+    endpointURL: https://idnozowvbe8b.compat.objectstorage.us-ashburn-1.oraclecloud.com
+    s3Credentials:
+      accessKeyId:
+        name: pg-backup-s3
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: pg-backup-s3
+        key: ACCESS_SECRET_KEY
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  instanceSidecarConfiguration:
+    # Newer AWS SDKs send integrity checksums that S3-compatible stores may
+    # reject; only send them when required (documented plugin workaround).
+    env:
+      - name: AWS_REQUEST_CHECKSUM_CALCULATION
+        value: when_required
+      - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+        value: when_required

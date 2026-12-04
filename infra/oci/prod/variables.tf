@@ -62,3 +62,8 @@ variable "k3s_channel" {
   type    = string
   default = "stable"
 }
+
+variable "backup_user_email" {
+  description = "Email for the backup machine user (Oracle identity domains require one). Set in terraform.tfvars."
+  type        = string
+}

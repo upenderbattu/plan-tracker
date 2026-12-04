@@ -1,0 +1,27 @@
+# The plan tracker itself: database now (3c), the app in 3d.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: plan-tracker
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:upenderbattu/plan-tracker.git
+    targetRevision: main
+    path: deploy/plan-tracker
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: plan-tracker
+  syncPolicy:
+    automated:
+      # Never let a bad commit delete the database: removing it from git must
+      # be followed by a deliberate manual delete.
+      prune: false
+      selfHeal: true
+    syncOptions: [CreateNamespace=true, SkipDryRunOnMissingResource=true]
+    retry:
+      limit: 10
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}
