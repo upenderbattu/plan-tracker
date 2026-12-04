@@ -27,9 +27,20 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 | Decision | Choice |
 | --- | --- |
 | Home region | `us-ashburn-1` |
-| Domain | Own domain, bought at Cloudflare Registrar (about $10 a year); DNS on Cloudflare |
+| Domain | `upenderbattu.com`, bought at Cloudflare Registrar; DNS on Cloudflare |
 | Alerts | ntfy |
 | Admin access | Tailscale only; nothing but 80/443 open to the internet |
+
+Addresses on the domain:
+
+| Address | Serves | Hosted on |
+| --- | --- | --- |
+| `upenderbattu.com` | Portfolio | Cloudflare Pages (free), so drills on the cluster never take it down |
+| `plan.upenderbattu.com` | Plan tracker and the trainee link | k3s on Oracle |
+| `status.upenderbattu.com` | Public uptime/SLO page (step 4) | External uptime service |
+| Grafana, Argo CD | Not public | Tailscale only |
+
+DNS records are managed in Terraform (Cloudflare provider, an API token scoped to this one zone), not by hand in the dashboard.
 
 Also decided: **Oracle Cloud, not AWS.** AWS's free plan (since July 2025) is up to $200 of credits for 6 months and its always-free compute is too small for k3s plus the add-ons; EKS has a paid control plane. An optional throwaway EKS lab on AWS credits can be added later for EKS practice.
 
@@ -37,7 +48,7 @@ Needed before step 7 (not now): **a monthly spending cap for the Claude API**, s
 
 ## Step 3: platform on Oracle Cloud (about 5 sessions)
 
-Goal: the app and API live at `https://<your-domain>`, deployed by Argo CD from git, with backups.
+Goal: the app and API live at `https://plan.upenderbattu.com`, deployed by Argo CD from git, with backups.
 
 ### 3a. Infrastructure with Terraform (1 session)
 
@@ -69,9 +80,10 @@ Goal: the app and API live at `https://<your-domain>`, deployed by Argo CD from 
 - First, fix review issues 1 and 2 below (client IP behind Traefik, inline scripts), since the app is about to face the internet.
 - Helm chart `deploy/charts/plan-tracker`: Deployment (2 replicas, rolling update with maxUnavailable 0), readiness/liveness probes, CPU/memory requests and limits, `securityContext` (non-root, read-only root filesystem, all capabilities dropped), PodDisruptionBudget, Service, Ingress with TLS, NetworkPolicy (only Traefik may reach the app; only the app may reach Postgres).
 - Secrets as SealedSecrets: `COACH_PASSWORD_HASH`, the GHCR pull secret (the image stays private because the app contains your plan).
+- **Login in front of the diet pages.** The tracker shows your personal plan and now sits under your name, so only the trainee link (`/w/...`) and its API stay public; everything else needs the coach login. Also keep the tracker unlinked from the portfolio.
 - Production settings: `COOKIE_SECURE=true` (HTTPS only), `TRUST_PROXY=true` (behind Traefik), `APP_TZ=America/New_York`.
 - **You do:** choose the real coach password (I never see it: you run `hash-password` and seal the hash yourself).
-- **Done when:** `https://<your-domain>` serves the app with a valid certificate, you can log in on the Coach tab, and the trainee link works from a phone on mobile data.
+- **Done when:** `https://plan.upenderbattu.com` serves the app with a valid certificate, you can log in on the Coach tab, and the trainee link works from a phone on mobile data.
 - **Interview topics:** probes and their failure modes, requests vs limits and OOMKills, rolling updates, PDBs, pod security, NetworkPolicy.
 
 ### 3e. Hands-off releases and the move off Netlify (1 session)
@@ -83,6 +95,11 @@ Goal: the app and API live at `https://<your-domain>`, deployed by Argo CD from 
 - **Cutover:** on the Netlify site, Settings → Export backup on your phone; open the new address, Import backup, add it to the home screen. Send your 3 trainees the link from the Coach tab. Then retire the Netlify deploy workflow.
 - **Done when:** a push to `main` reaches production with no manual step, a bad image is rolled back by a `git revert`, and your phone runs from the new address with its history intact.
 - **Interview topics:** GitOps release flow, image provenance and pinning by digest, supply-chain scanning, rollback strategy.
+
+## Side task: portfolio site (1 session, any time)
+
+- One-page static site at `upenderbattu.com` built from your GitHub profile README (summary, projects, articles), in its own repo, deployed to Cloudflare Pages on every push.
+- Links to the projects and write-ups, not to the tracker app itself.
 
 ## Step 4: observability and SLOs (about 2 sessions)
 
