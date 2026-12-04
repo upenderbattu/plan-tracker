@@ -33,18 +33,20 @@ Prerequisites on the Mac: `terraform`, `oci` (with `~/.oci/config` from
    terraform init && terraform apply
    terraform output -raw backend_hcl > ../prod/backend.hcl
    ```
-2. Credentials for prod, never committed:
-   - `CLOUDFLARE_API_TOKEN`: Cloudflare → My Profile → API Tokens → Create
-     Token → "Edit zone DNS" template, zone `upenderbattu.com` only.
-   - Tailscale auth key: admin console → Settings → Keys → Generate auth key,
-     one-off (not reusable), pre-approved, expiry 1 day. Into `prod/terraform.tfvars`.
-3. Prod:
+2. Credentials for prod, kept in the macOS Keychain (never in files or chat):
    ```
    cd ../prod
-   cp terraform.tfvars.example terraform.tfvars   # fill in
-   terraform init -backend-config=backend.hcl
-   terraform plan -out=tfplan && terraform apply tfplan
+   scripts/set-secret.sh cloudflare-dns-token   # Cloudflare: My Profile -> API Tokens -> "Edit zone DNS", zone upenderbattu.com only
+   scripts/set-secret.sh tailscale-auth-key     # Tailscale: Settings -> Keys -> one-off, pre-approved, 1-day expiry
    ```
+3. Prod (`scripts/tf.sh` is terraform with those two secrets passed in):
+   ```
+   cp terraform.tfvars.example terraform.tfvars   # fill in tenancy_ocid
+   terraform init -backend-config=backend.hcl
+   scripts/tf.sh plan -out=tfplan && scripts/tf.sh apply tfplan
+   ```
+   A brand-new compartment can answer "BucketNotFound" for a few minutes while
+   Oracle's permissions propagate; retry `init`.
 4. After about 5 minutes the VM shows up in Tailscale as `plan-prod`. In the
    Tailscale admin console, **disable key expiry** for it (otherwise access
    stops after 180 days). Then:

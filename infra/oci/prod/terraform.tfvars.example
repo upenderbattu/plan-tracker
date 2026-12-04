@@ -1,5 +1,5 @@
 # Copy to terraform.tfvars (git-ignored) and fill in.
 tenancy_ocid       = "ocid1.tenancy.oc1..xxxx"
-tailscale_auth_key = "tskey-auth-xxxx" # one-off, pre-approved, expires within a day
+# tailscale_auth_key: not here. scripts/set-secret.sh stores it in the Keychain; scripts/tf.sh passes it in.
 # ssh_public_key   = "ssh-ed25519 AAAA..." # optional, serial-console break-glass only
 # availability_domain_index = 1          # try 1 or 2 on "Out of host capacity"
