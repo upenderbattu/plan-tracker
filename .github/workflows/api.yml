@@ -54,10 +54,12 @@ jobs:
       packages: write # push to ghcr.io
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/plan-tracker-api
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
-      - name: Build image (amd64, loaded locally for the scan)
+      - name: Build image (amd64, loaded locally for a quick scan before pushing)
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -83,6 +85,7 @@ jobs:
       - uses: docker/setup-qemu-action@v4
         if: github.event_name != 'pull_request'
       - name: Push multi-arch image (amd64 + arm64 for the Oracle ARM server)
+        id: push
         if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v7
         with:
@@ -95,3 +98,70 @@ jobs:
             ${{ env.IMAGE }}:main
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Scan what was actually pushed, by digest, for both architectures. The arm64
+  # image is the one production runs; nothing is released unless both pass.
+  scan:
+    needs: image
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    steps:
+      - name: Scan ${{ matrix.platform }} by digest
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_PLATFORM: ${{ matrix.platform }}
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ghcr.io/${{ github.repository_owner }}/plan-tracker-api@${{ needs.image.outputs.digest }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  # Release = a commit to deploy/ that pins the scanned digest; Argo CD rolls it
+  # out. Roll back with git revert of that commit. Commits made with GITHUB_TOKEN
+  # don't start workflows, so this can't loop.
+  release:
+    needs: [image, scan]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Pin the new image in values-prod.yaml and push
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          case "$DIGEST" in sha256:*) ;; *) echo "::error::no digest from the image job"; exit 1;; esac
+          f=deploy/charts/plan-tracker/values-prod.yaml
+          cat > "$f" <<EOF
+          # Production values, read by deploy/apps/plan-tracker-app.yaml.
+          # Written by CI (api.yml, release job) after the image passed both scans.
+          # Roll back: git revert the release commit.
+          image:
+            tag: sha-$GITHUB_SHA
+            digest: $DIGEST
+          EOF
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$f"
+          git diff --cached --quiet && { echo "already released"; exit 0; }
+          git commit -m "release: plan-tracker-api sha-${GITHUB_SHA::7}" -m "Image ${DIGEST}, scanned for linux/amd64 and linux/arm64."
+          for i in 1 2 3; do
+            git pull --rebase -q origin main && git push -q origin HEAD:main && exit 0
+            sleep $((i * 5))
+          done
+          exit 1

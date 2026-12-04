@@ -1,0 +1,17 @@
+# Weekly update PRs. Each one runs the full CI (tests and image scans) before
+# you merge it; merging releases it like any other push.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /api
+    schedule: {interval: weekly}
+    groups:
+      go-modules: {patterns: ["*"]}
+  - package-ecosystem: docker
+    directory: /api
+    schedule: {interval: weekly}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      actions: {patterns: ["*"]}

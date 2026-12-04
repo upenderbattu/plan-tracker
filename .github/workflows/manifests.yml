@@ -28,3 +28,11 @@ jobs:
           -schema-location default
           -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
           deploy/bootstrap/root.yaml deploy/apps deploy/platform
+      - name: Lint and validate the app's Helm chart (as production renders it)
+        run: |
+          helm lint deploy/charts/plan-tracker -f deploy/charts/plan-tracker/values-prod.yaml
+          helm template plan-tracker deploy/charts/plan-tracker -n plan-tracker \
+            -f deploy/charts/plan-tracker/values-prod.yaml \
+          | kubeconform -strict -summary -ignore-missing-schemas \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'

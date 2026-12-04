@@ -30,7 +30,9 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: app
-          image: "{{ .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
+          # tag@digest: the tag is for people, the digest is what containerd pulls,
+          # so the pod runs exactly the image CI scanned.
+          image: "{{ .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - {name: http, containerPort: 8080}

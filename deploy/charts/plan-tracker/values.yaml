@@ -1,7 +1,9 @@
 image:
   repository: ghcr.io/upenderbattu/plan-tracker-api
-  # Set per release (CI bumps it in 3e). Immutable sha-<commit> tags only, never :main.
+  # Set per release in values-prod.yaml by CI (api.yml, release job), after the
+  # pushed image passed its scans. Immutable sha-<commit> tags only, never :main.
   tag: ""
+  digest: "" # sha256:..., the multi-arch index digest that was scanned
   pullPolicy: IfNotPresent
   # The image is private: it contains your plan. Secret made by deploy/scripts/seal-ghcr-pull.sh.
   pullSecret: ghcr-pull
