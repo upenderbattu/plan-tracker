@@ -1,0 +1,64 @@
+variable "tenancy_ocid" {
+  type = string
+}
+
+variable "region" {
+  type    = string
+  default = "us-ashburn-1"
+}
+
+variable "zone_name" {
+  description = "Cloudflare zone (the domain)."
+  type        = string
+  default     = "upenderbattu.com"
+}
+
+variable "app_subdomain" {
+  type    = string
+  default = "plan"
+}
+
+variable "hostname" {
+  description = "VM and Tailscale machine name; kubectl reaches the cluster at https://<hostname>:6443 over the tailnet."
+  type        = string
+  default     = "plan-prod"
+}
+
+variable "availability_domain_index" {
+  description = "Which availability domain (0, 1 or 2) to try. Change it when Oracle reports 'Out of host capacity'."
+  type        = number
+  default     = 0
+}
+
+variable "ocpus" {
+  type    = number
+  default = 4
+}
+
+variable "memory_gbs" {
+  type    = number
+  default = 24
+}
+
+variable "boot_volume_gbs" {
+  description = "Always Free covers 200 GB of block storage in total; leave room for the database volume."
+  type        = number
+  default     = 100
+}
+
+variable "ssh_public_key" {
+  description = "Break-glass only, for the OCI serial console. Port 22 is never open to the internet; normal access is Tailscale SSH."
+  type        = string
+  default     = ""
+}
+
+variable "tailscale_auth_key" {
+  description = "One-off, pre-approved Tailscale auth key, used once on first boot. Expire it within a day."
+  type        = string
+  sensitive   = true
+}
+
+variable "k3s_channel" {
+  type    = string
+  default = "stable"
+}

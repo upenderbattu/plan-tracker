@@ -1,0 +1,35 @@
+#cloud-config
+# Runs once, on the first boot of the VM. Output: /var/log/cloud-init-output.log
+
+package_update: true
+package_upgrade: true
+packages:
+  - unattended-upgrades
+  - jq
+
+write_files:
+  # Security updates install daily (Ubuntu's default); this also reboots when a
+  # kernel update needs it, at 09:00 UTC (4-5 AM in New York), the quietest time.
+  - path: /etc/apt/apt.conf.d/52plan-tracker-reboot
+    content: |
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "09:00";
+
+runcmd:
+  # Oracle's Ubuntu images ship host firewall rules that reject everything but
+  # SSH, including traffic k3s needs to forward between pods. The OCI security
+  # list is the perimeter (only 80/443 and Tailscale open), so drop those rules.
+  - sed -i '/-j REJECT --reject-with icmp-host-prohibited/d' /etc/iptables/rules.v4
+  - iptables-restore < /etc/iptables/rules.v4
+
+  # Tailscale: admin access (SSH, Kubernetes API) only over the tailnet.
+  - curl -fsSL https://tailscale.com/install.sh | sh
+  - tailscale up --auth-key='${tailscale_auth_key}' --hostname='${hostname}' --ssh
+
+  # k3s, with the API certificate valid for the tailnet name and IP, and
+  # Kubernetes Secrets encrypted at rest.
+  - >-
+    curl -sfL https://get.k3s.io |
+    INSTALL_K3S_CHANNEL='${k3s_channel}'
+    INSTALL_K3S_EXEC="server --tls-san ${hostname} --tls-san $(tailscale ip -4) --secrets-encryption --write-kubeconfig-mode 0600"
+    sh -

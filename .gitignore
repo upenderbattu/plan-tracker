@@ -2,3 +2,13 @@
 *.json.bak
 plan-tracker-backup-*.json
 .env
+
+# Terraform: never commit state, provider caches, variable values or backend settings.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+backend.hcl
+crash.log
+*.tfplan
