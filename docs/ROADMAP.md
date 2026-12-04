@@ -12,6 +12,8 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 | 4. Observability and SLOs | After 3 |
 | 5. Diet sync through the API | After 4 |
 | 6. Chaos, incidents, postmortems | After 5 |
+| 7. AI coach assistant (Claude API) | After 4; can move earlier |
+| Ops agent skills | Built inside steps 3c, 3e, 4 and 6 (see below) |
 
 ## Decisions you need to make before step 3
 
@@ -19,6 +21,10 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 2. **Domain for HTTPS.** Option A: free subdomain from DuckDNS (`something.duckdns.org`), $0. Option B: your own domain, about $10 a year (Cloudflare Registrar sells at cost). B looks better on a portfolio and avoids depending on a free DNS service. Either works with Let's Encrypt.
 3. **Where alerts go.** ntfy (free phone push, recommended), Telegram bot, or email.
 4. **Admin access.** I recommend Tailscale (you already use it): SSH and the Kubernetes API reachable only over your tailnet, nothing but 80/443 open to the internet.
+
+Decided 2026-12-04: **Oracle Cloud, not AWS.** AWS's free plan (since July 2025) is up to $200 of credits for 6 months and its always-free compute is too small for k3s plus the add-ons; EKS has a paid control plane. An optional throwaway EKS lab on AWS credits can be added later for EKS practice.
+
+Needed before step 7 (not now): **a monthly spending cap for the Claude API**, since that is the one part of the project that isn't $0.
 
 ## Step 3: platform on Oracle Cloud (about 5 sessions)
 
@@ -45,7 +51,7 @@ Goal: the app and API live at `https://<your-domain>`, deployed by Argo CD from 
 ### 3c. Database with CloudNativePG (1 session)
 
 - One Postgres instance (single node, so no real HA; be honest about that), daily base backups plus WAL archiving to OCI Object Storage.
-- **Restore drill:** restore into a new cluster from the backup and check the workouts are there. A backup is only real once restored.
+- **Restore drill:** restore into a new cluster from the backup and check the workouts are there. A backup is only real once restored. Do it by hand once, then turn it into the `restore-drill` skill.
 - **Done when:** a scheduled backup exists in the bucket and the restore drill passes.
 - **Interview topics:** StatefulSets and PVCs, operators, RPO/RTO, point-in-time recovery, why "backups untested = no backups".
 
@@ -62,6 +68,7 @@ Goal: the app and API live at `https://<your-domain>`, deployed by Argo CD from 
 ### 3e. Hands-off releases and the move off Netlify (1 session)
 
 - Fix review issues 5 and 6: scan the pushed multi-arch image and deploy it by digest.
+- Skill `release-check` (see Ops agent skills).
 - Release flow: CI builds `sha-<commit>`, then commits that tag into `deploy/` values; Argo CD syncs it. Rollback = `git revert`. (The bump commit only touches `deploy/`, so it doesn't retrigger the image build.)
 - CI for manifests: `helm lint` and `kubeconform` on every pull request, plus Dependabot for Go modules, GitHub Actions and the base images.
 - **Cutover:** on the Netlify site, Settings → Export backup on your phone; open the new address, Import backup, add it to the home screen. Send your 3 trainees the link from the Coach tab. Then retire the Netlify deploy workflow.
@@ -75,6 +82,7 @@ Goal: the app and API live at `https://<your-domain>`, deployed by Argo CD from 
 - **SLOs:** trainee page availability 99.5% over 30 days; 95% of API requests under 300 ms. Multi-window burn-rate alerts, not "CPU high".
 - An **external** uptime check (free UptimeRobot or Grafana Cloud synthetic) so you hear about it when the whole VM is down, which in-cluster monitoring can't tell you.
 - Alerts to the channel you picked (ntfy recommended).
+- Skill `incident-triage` (see Ops agent skills).
 - **Done when:** a Grafana dashboard shows the SLOs, and stopping the app pages your phone within 5 minutes.
 - **Interview topics:** SLI vs SLO vs SLA, error budgets, burn rates, the four golden signals, cardinality (why routes, not paths, are labels).
 
@@ -91,8 +99,45 @@ Goal: the app and API live at `https://<your-domain>`, deployed by Argo CD from 
 - Planned failures, one at a time: kill the app pod, fill Postgres's disk, expire the TLS certificate, break NetworkPolicy, ship a bad image, reboot the VM.
 - The big one: **destroy the VM and rebuild everything** from Terraform, Argo CD and the database backup, timing it. This proves the "about an hour" recovery claim.
 - For each: did the alert fire, did your sre-agent-lab triage agent find the cause, how long to recover. Write a one-page postmortem (timeline, impact, root cause, what changes).
+- Skills `chaos-drill` and `postmortem` (see Ops agent skills).
 - **Done when:** three postmortems written; each led to a fix, an alert or a runbook.
 - **Interview topics:** this becomes your "tell me about an incident" answer, with real numbers.
+
+## Step 7: AI coach assistant (about 2 sessions)
+
+Goal: AI helps you coach, and you stay the one who publishes. Nothing the model writes reaches a trainee until you have read and saved it.
+
+- **Draft a workout.** On the Coach tab, a "Draft with AI" button next to a day: you type a short brief ("upper body, 45 min, dumbbells only"); the API sends the brief plus the last 14 days of workouts to Claude and gets back a structured draft (title, body) through structured outputs. The draft fills the editor; you edit, then save as usual. No auto-publish.
+- **Weekly plan (optional second feature).** "Draft next week" proposes 7 days that follow on from the last two weeks (progression, rest days), each one editable before saving.
+- **Where it runs.** Only in the Go API, behind your coach login, using the official Anthropic Go SDK. The API key is a SealedSecret in the cluster and never reaches the browser.
+- **Model.** Default Claude Opus 5.5 (`claude-opus-5-5`, $4 / $20 per million input / output tokens; a draft is roughly 2-3K tokens in and 1K out, so about 3 cents). A few drafts a week is under $1 a month. Choosing a cheaper model (Haiku) is your call, not mine.
+- **Guardrails, and what to talk about in interviews:**
+  - Hard monthly spend cap set in the Anthropic Console, plus the API's own limit: 20 drafts a day, enforced in Postgres so it holds across pods.
+  - Timeouts, the SDK's retries, and a clear message when the model is unavailable or declines (`refusal` stop reason); the Coach tab still works without AI.
+  - Metrics: drafts requested, tokens in/out, estimated cost, latency, failures, on the step 4 Grafana board, with an alert when the spend rate would cross the cap.
+  - Prompt injection: the only inputs are your brief and your own past workouts, and output is shown to you as an editable draft, never executed or published directly.
+  - Your diet and health data is never sent; this feature sees workouts only.
+  - A small eval: about 20 saved briefs with checks (right length, respects equipment and time, no rest-day violations), run in CI only when the prompt changes, since every run costs money.
+- **You do:** create the Anthropic Console account, set the spending cap, create an API key and seal it yourself (I never see it).
+- **Done when:** you draft, edit and save a workout from your phone; the trainee page shows it; the Grafana board shows its token cost; turning the key off leaves the Coach tab working with AI disabled.
+- **Interview topics:** putting an LLM in production: secrets, cost controls, rate limits, failure modes, human-in-the-loop, structured outputs, evals, observability.
+- **Later, only if you want it:** a weekly review of your own diet log. That would send your health data to the API, so it stays off unless you opt in explicitly.
+
+## Ops agent skills
+
+Runbooks written as Claude Code skills in `.claude/skills/` of this repo, so an agent can carry them out. Each one is written only after doing the task by hand once, so it encodes a procedure that is known to work.
+
+| Skill | What it does | Built in | Can change things? |
+| --- | --- | --- | --- |
+| `restore-drill` | Restores the latest CloudNativePG backup into a scratch namespace, checks the workouts are there, reports the time taken, cleans up | 3c | Only the scratch namespace |
+| `release-check` | CI green, the running image digest equals the scanned one, Argo CD Synced/Healthy, smoke test passes | 3e | No, read-only |
+| `incident-triage` | Gathers evidence with the sre-agent-lab `k8s-triage` MCP tools plus Prometheus and Loki queries, and proposes a likely cause | 4 | No, read-only |
+| `postmortem` | Turns triage notes and alert timestamps into a one-page postmortem in `docs/postmortems/` | 6 | Writes a doc only |
+| `chaos-drill` | Runs one planned failure, times detection and recovery, then calls `postmortem` | 6 | Yes, only after your yes for each drill |
+
+Rules: read-only by default; anything that changes the cluster asks you first; no skill gets the coach password, cluster-admin rights, the Claude API key or your diet data.
+
+**Interview line:** "my runbooks are skills an agent runs; read-only by default, a human approves every change, and every drill produces numbers and a postmortem." This ties plan-tracker to sre-agent-lab as one story.
 
 ## Issues found while reviewing step 2
 
