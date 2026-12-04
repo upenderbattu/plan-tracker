@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -25,6 +26,38 @@ func TestValidDate(t *testing.T) {
 		if _, ok := validDate(s); ok != want {
 			t.Errorf("validDate(%q) = %v, want %v", s, ok, want)
 		}
+	}
+}
+
+// Behind the proxy, only the hop the proxy appended counts: whatever the client
+// put in X-Forwarded-For itself must not change which "IP" gets limited.
+func TestClientIP(t *testing.T) {
+	cases := []struct {
+		name  string
+		trust bool
+		xff   []string
+		want  string
+	}{
+		{"no proxy ignores the header", false, []string{"6.6.6.6"}, "10.0.0.9"},
+		{"proxy, no header", true, nil, "10.0.0.9"},
+		{"proxy appended the only hop", true, []string{"203.0.113.7"}, "203.0.113.7"},
+		{"spoofed first hop is ignored", true, []string{"6.6.6.6, 203.0.113.7"}, "203.0.113.7"},
+		{"spoofed hops with spaces", true, []string{"1.1.1.1,2.2.2.2 ,  203.0.113.7"}, "203.0.113.7"},
+		{"several headers: last one wins", true, []string{"6.6.6.6", "203.0.113.7"}, "203.0.113.7"},
+		{"empty last hop falls back to peer", true, []string{"6.6.6.6, "}, "10.0.0.9"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "/api/login", nil)
+			r.RemoteAddr = "10.0.0.9:51234"
+			for _, v := range c.xff {
+				r.Header.Add("X-Forwarded-For", v)
+			}
+			a := &App{trustProxy: c.trust}
+			if got := a.clientIP(r); got != c.want {
+				t.Errorf("clientIP = %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 
@@ -281,11 +314,12 @@ func TestHealthAndHeaders(t *testing.T) {
 		}
 		res.Body.Close()
 	}
-	// "/" serves the app, never a directory listing.
+	// "/" serves the app (after login), never a directory listing.
 	os.WriteFile(e.app.staticDir+"/index.html", []byte("the app"), 0o644) //nolint:errcheck
 	os.Mkdir(e.app.staticDir+"/sub", 0o755)                               //nolint:errcheck
+	e.login()
 	for path, want := range map[string]int{"/": 200, "/sub/": 404} {
-		r, _ := http.Get(e.srv.URL + path)
+		r, _ := e.client.Get(e.srv.URL + path)
 		b, _ := io.ReadAll(r.Body)
 		r.Body.Close()
 		if r.StatusCode != want || (path == "/" && string(b) != "the app") {
@@ -302,5 +336,51 @@ func TestHealthAndHeaders(t *testing.T) {
 		if got := res.Header.Get(h); got != want {
 			t.Errorf("%s = %q, want %q", h, got, want)
 		}
+	}
+	// No inline scripts allowed: an injected <script> or onclick= cannot run.
+	csp := res.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self';") {
+		t.Errorf("CSP script-src must be 'self' only, got %q", csp)
+	}
+}
+
+// The tracker (with the diet plan in it) needs the coach session; the login
+// and trainee pages and the files they need stay public.
+func TestStaticFilesNeedLogin(t *testing.T) {
+	e := setup(t)
+	for _, f := range []string{"index.html", "app.js", "login.html", "login.js", "w.js", "sw.js", "manifest.webmanifest", "icon-192.png"} {
+		os.WriteFile(e.app.staticDir+"/"+f, []byte(f), 0o644) //nolint:errcheck
+	}
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	get := func(c *http.Client, path string) (int, string, string) {
+		r, err := c.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		b, _ := io.ReadAll(r.Body)
+		return r.StatusCode, r.Header.Get("Location"), string(b)
+	}
+	for _, p := range []string{"/", "/index.html", "/app.js", "/login.html"} {
+		if code, loc, _ := get(noRedirect, p); code != http.StatusSeeOther || loc != "/login" {
+			t.Errorf("logged out GET %s = %d -> %q, want 303 -> /login", p, code, loc)
+		}
+	}
+	for p, want := range map[string]string{"/login": "login.html", "/login.js": "login.js", "/w.js": "w.js", "/sw.js": "sw.js", "/manifest.webmanifest": "manifest.webmanifest", "/icon-192.png": "icon-192.png"} {
+		if code, _, body := get(noRedirect, p); code != 200 || body != want {
+			t.Errorf("logged out GET %s = %d %q, want 200 %q", p, code, body, want)
+		}
+	}
+	// A made-up or expired session cookie is no better than none.
+	u, _ := url.Parse(e.srv.URL)
+	e.client.Jar.SetCookies(u, []*http.Cookie{{Name: sessionCookie, Value: "forged"}})
+	e.client.CheckRedirect = noRedirect.CheckRedirect
+	if code, _, _ := get(e.client, "/app.js"); code != http.StatusSeeOther {
+		t.Errorf("forged cookie GET /app.js = %d, want 303", code)
+	}
+	e.client.CheckRedirect = nil
+	e.login()
+	if code, _, body := get(e.client, "/app.js"); code != 200 || body != "app.js" {
+		t.Errorf("logged in GET /app.js = %d %q", code, body)
 	}
 }

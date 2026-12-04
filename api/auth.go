@@ -63,13 +63,20 @@ func (l *limiter) allow(key string) bool {
 	return true
 }
 
-// clientIP is the TCP peer, or the first X-Forwarded-For hop when the app runs behind
-// a proxy we control (TRUST_PROXY=true). Trusting that header otherwise would let
-// anyone dodge the login limiter.
+// clientIP is the address the login limiter counts attempts against.
+//
+// Without a proxy it is the TCP peer. Behind our proxy (TRUST_PROXY=true) the
+// peer is the proxy itself, so we read X-Forwarded-For, but only its LAST entry:
+// that is the one our proxy appended from the connection it accepted. Every
+// earlier entry was sent by the client and can be anything, so trusting the
+// first one would let an attacker pick a fresh "IP" per guess and dodge the limit.
 func (a *App) clientIP(r *http.Request) string {
 	if a.trustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			return strings.TrimSpace(strings.Split(xff, ",")[0])
+		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+			hops := strings.Split(xff[len(xff)-1], ",")
+			if last := strings.TrimSpace(hops[len(hops)-1]); last != "" {
+				return last
+			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -119,21 +126,25 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// loggedIn reports whether the request carries a valid coach session.
+func (a *App) loggedIn(r *http.Request) (bool, error) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return false, nil
+	}
+	return a.store.SessionValid(r.Context(), hashToken(c.Value))
+}
+
 // coach wraps a handler that only the logged-in coach may call.
 func (a *App) coach(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(sessionCookie)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "log in first")
-			return
-		}
-		ok, err := a.store.SessionValid(r.Context(), hashToken(c.Value))
+		ok, err := a.loggedIn(r)
 		if err != nil {
 			a.serverError(w, r, err)
 			return
 		}
 		if !ok {
-			writeError(w, http.StatusUnauthorized, "session expired, log in again")
+			writeError(w, http.StatusUnauthorized, "log in first")
 			return
 		}
 		next(w, r)

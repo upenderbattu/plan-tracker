@@ -40,6 +40,6 @@ Until the API runs on its own server, the Netlify site has no API: the Coach tab
 ## Things to know
 
 - Data lives per device and per web address. Use the same URL every time, and export a backup every couple of weeks (Settings → Export backup). Clearing browser data erases it.
-- To ship a change, edit `index.html` and bump `CACHE` in `sw.js` (for example `plan-tracker-v2`) so phones pick up the new version.
-- Nutrition values are estimates taken from the plan's menu. Edit the `F` table at the top of the script in `index.html` to change a food or its portion.
+- To ship a change, edit `index.html` (markup, CSS) or `app.js` (logic) and bump `CACHE` in `sw.js` (for example `plan-tracker-v2`) so phones pick up the new version.
+- Nutrition values are estimates taken from the plan's menu. Edit the `F` table at the top of `app.js` to change a food or its portion.
 - Not medical advice.

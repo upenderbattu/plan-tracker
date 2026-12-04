@@ -77,10 +77,10 @@ Goal: the app and API live at `https://plan.upenderbattu.com`, deployed by Argo 
 
 ### 3d. The app on the cluster (1 session)
 
-- First, fix review issues 1 and 2 below (client IP behind Traefik, inline scripts), since the app is about to face the internet.
+- Review issues 1 and 2 and the login in front of the diet pages were done early (2026-12-04). Remaining here: Traefik's `externalTrafficPolicy: Local` (see issue 1).
 - Helm chart `deploy/charts/plan-tracker`: Deployment (2 replicas, rolling update with maxUnavailable 0), readiness/liveness probes, CPU/memory requests and limits, `securityContext` (non-root, read-only root filesystem, all capabilities dropped), PodDisruptionBudget, Service, Ingress with TLS, NetworkPolicy (only Traefik may reach the app; only the app may reach Postgres).
 - Secrets as SealedSecrets: `COACH_PASSWORD_HASH`, the GHCR pull secret (the image stays private because the app contains your plan).
-- **Login in front of the diet pages.** The tracker shows your personal plan and now sits under your name, so only the trainee link (`/w/...`) and its API stay public; everything else needs the coach login. Also keep the tracker unlinked from the portfolio.
+- **Login in front of the diet pages:** done 2026-12-04 in the API (everything except the login and trainee pages needs the coach session). Keep the tracker unlinked from the portfolio.
 - Production settings: `COOKIE_SECURE=true` (HTTPS only), `TRUST_PROXY=true` (behind Traefik), `APP_TZ=America/New_York`.
 - **You do:** choose the real coach password (I never see it: you run `hash-password` and seal the hash yourself).
 - **Done when:** `https://plan.upenderbattu.com` serves the app with a valid certificate, you can log in on the Coach tab, and the trainee link works from a phone on mobile data.
@@ -167,8 +167,8 @@ Rules: read-only by default; anything that changes the cluster asks you first; n
 
 ## Issues found while reviewing step 2
 
-1. **Spoofable client IP behind Traefik.** With `TRUST_PROXY=true` the login rate limiter takes the *first* `X-Forwarded-For` entry, which the client controls. It must take the address Traefik appended (the last hop). Fix in 3d, before going live.
-2. **Inline scripts force `script-src 'unsafe-inline'` in the CSP.** Move the app's JavaScript into `app.js` so the CSP can drop it. Fix in 3d.
+1. **Spoofable client IP behind Traefik.** Fixed 2026-12-04: the limiter now uses the last `X-Forwarded-For` hop (the one Traefik appended), with tests. For Traefik itself to see real client IPs in 3d, its Service needs `externalTrafficPolicy: Local`; otherwise every request appears to come from the node and all clients share one limit.
+2. **Inline scripts force `script-src 'unsafe-inline'` in the CSP.** Fixed 2026-12-04: scripts moved to `app.js`, `w.js` and `login.js`; the CSP is now `script-src 'self'` (plus `base-uri 'none'`, `form-action 'self'`).
 3. **The rate limiter is per pod.** With 2 replicas, an attacker gets 10 tries a minute instead of 5. Fine at this scale; noted rather than fixed.
 4. **Readiness depends on the database.** If Postgres is down, every pod goes unready and even the static app stops loading. Decide: keep (simple, honest) or split readiness so static pages keep serving. Good interview discussion either way.
 5. **Only the amd64 image is scanned;** the arm64 image (the one Oracle runs) is built from the same code but not scanned. Scan the pushed image by digest instead. Fix in 3e.

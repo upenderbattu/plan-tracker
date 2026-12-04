@@ -46,6 +46,7 @@ func (a *App) routes() http.Handler {
 	// Trainee side: no login, just the private link.
 	mux.HandleFunc("GET /api/w/{token}", a.publicWorkouts)
 	mux.HandleFunc("GET /w/{token}", a.traineePage)
+	mux.HandleFunc("GET /login", a.loginPage)
 
 	mux.Handle("GET /", a.static())
 	return a.instrument(securityHeaders(mux))
@@ -198,11 +199,35 @@ func (a *App) traineePage(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, filepath.Join(a.staticDir, "w.html"))
 }
 
+func (a *App) loginPage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeFile(w, r, filepath.Join(a.staticDir, "login.html"))
+}
+
+// publicFiles can be fetched without logging in: what the login and trainee
+// pages need, plus files that say nothing about you. Everything else (the
+// tracker itself, with your diet plan in it) needs the coach session.
+var publicFiles = map[string]bool{
+	"/login.js": true, "/w.js": true, "/sw.js": true,
+	"/manifest.webmanifest": true, "/icon-192.png": true, "/icon-512.png": true,
+}
+
 func (a *App) static() http.Handler {
 	fs := http.FileServer(http.Dir(a.staticDir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Small app, frequent deploys: always revalidate so phones get new code.
 		w.Header().Set("Cache-Control", "no-cache")
+		if !publicFiles[r.URL.Path] {
+			ok, err := a.loggedIn(r)
+			if err != nil {
+				a.serverError(w, r, err)
+				return
+			}
+			if !ok {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				return
+			}
+		}
 		switch {
 		case r.URL.Path == "/":
 			http.ServeFile(w, r, filepath.Join(a.staticDir, "index.html"))
@@ -222,7 +247,9 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		// no-referrer keeps the trainee token out of Referer headers.
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+		// Scripts only from our own files, never inline: an injected <script> or
+		// onclick= cannot run. Inline styles stay allowed (the UI sets some).
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
 }
