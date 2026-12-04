@@ -71,6 +71,18 @@ kubectl -n plan-tracker get pods,certificate,ingress
 curl -sI https://plan.upenderbattu.com/login
 ```
 
+## Releases (step 3e)
+
+Every push to `main` that touches `api/` or `site/` runs API CI: tests, a multi-arch
+image push, Trivy scans of the pushed image by digest (amd64 and arm64), then a
+`release:` commit by CI that pins `tag` and `digest` in
+`charts/plan-tracker/values-prod.yaml`. Argo CD picks it up within ~3 minutes.
+
+```
+ops/release-check.sh                  # read-only: CI, pinned = running digest, Argo, smoke test
+git revert <release commit> && git push   # roll back to the previous image
+```
+
 ## Argo CD UI
 
 Not exposed to the internet. Port-forward over Tailscale:

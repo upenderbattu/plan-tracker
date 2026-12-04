@@ -8,7 +8,7 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 | --- | --- |
 | 1. Plan tab (front end) | Done, live on Netlify |
 | 2. Go API + Postgres, Coach tab, trainee link, CI (tests, Trivy, multi-arch image to GHCR) | Done, runs locally with `docker compose up`; not deployed yet |
-| 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | In progress: 3a to 3d done (2026-12-04: `plan-prod` with k3s, Tailscale-only admin; Argo CD app of apps, cert-manager, Sealed Secrets; CNPG Postgres 17 with Barman Cloud Plugin backups to OCI, restore drill passed in 85 s; the app live at https://plan.upenderbattu.com with a Let's Encrypt certificate). Next: 3e |
+| 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | In progress: 3a to 3d done (2026-12-04: `plan-prod` with k3s, Tailscale-only admin; Argo CD app of apps, cert-manager, Sealed Secrets; CNPG Postgres 17 with Barman Cloud Plugin backups to OCI, restore drill passed in 85 s; the app live at https://plan.upenderbattu.com with a Let's Encrypt certificate; 3e release pipeline live: scanned-by-digest images released by CI, rolled back by git revert). Remaining in 3e: your phone's data move, then retiring Netlify |
 | 4. Observability and SLOs | After 3 |
 | 5. Diet sync through the API | After 4 |
 | 6. Chaos, incidents, postmortems | After 5 |
@@ -89,6 +89,16 @@ Goal: the app and API live at `https://plan.upenderbattu.com`, deployed by Argo 
 - **Interview topics:** probes and their failure modes, requests vs limits and OOMKills, rolling updates, PDBs, pod security, NetworkPolicy.
 
 ### 3e. Hands-off releases and the move off Netlify (1 session)
+
+**Release pipeline done 2026-12-04.** API CI now runs test → image (multi-arch push) → scan (Trivy on the pushed image by digest, linux/amd64 and linux/arm64, both must pass) → release (commits `tag` + `digest` into `values-prod.yaml`; the chart deploys `tag@digest`). Measured:
+
+| Check | Result |
+| --- | --- |
+| First hands-off release (`sha-9d264c7`) | push → CI 4 jobs green → release commit → Argo CD synced in ~5 min (its 3-minute Git poll) → `ops/release-check.sh` all PASS |
+| Rollback drill | `git revert` of the release commit: old image running ~10 s after push (with an Argo refresh); reverting the revert restored the release |
+| Requests lost during a rollout | before: 12 of 199 failed (pods stopped listening before Traefik removed them). Fix: `preStop` sleep 5 s. After: 0 of 598 over 3 runs (one earlier run right after the change still lost 7; re-measure in step 4 with Traefik metrics) |
+
+Also added: `helm lint` + kubeconform on the rendered chart in Manifests CI, Dependabot (Go modules, Dockerfile, Actions; weekly, grouped), skills `release-check` and `restore-drill` in `.claude/skills/`. Release commits are made with `GITHUB_TOKEN`, so they don't start other workflows (no loop; Manifests CI doesn't run on them, which is fine as they only change the tag and digest). Branch protection needs GitHub Pro on a private repo, so `main` is unprotected; noted as a known gap.
 
 - Fix review issues 5 and 6: scan the pushed multi-arch image and deploy it by digest.
 - Skill `release-check` (see Ops agent skills).
@@ -173,8 +183,8 @@ Rules: read-only by default; anything that changes the cluster asks you first; n
 2. **Inline scripts force `script-src 'unsafe-inline'` in the CSP.** Fixed 2026-12-04: scripts moved to `app.js`, `w.js` and `login.js`; the CSP is now `script-src 'self'` (plus `base-uri 'none'`, `form-action 'self'`).
 3. **The rate limiter is per pod.** With 2 replicas, an attacker gets 10 tries a minute instead of 5. Fine at this scale; noted rather than fixed.
 4. **Readiness depends on the database.** If Postgres is down, every pod goes unready and even the static app stops loading. Decide: keep (simple, honest) or split readiness so static pages keep serving. Good interview discussion either way.
-5. **Only the amd64 image is scanned;** the arm64 image (the one Oracle runs) is built from the same code but not scanned. Scan the pushed image by digest instead. Fix in 3e.
-6. **Deploy by digest, not the `:main` tag,** so what runs is exactly what was scanned. Fix in 3e.
+5. **Fixed 2026-12-04 (3e).** **Only the amd64 image is scanned;** the arm64 image (the one Oracle runs) is built from the same code but not scanned. Scan the pushed image by digest instead. Fix in 3e.
+6. **Fixed 2026-12-04 (3e).** **Deploy by digest, not the `:main` tag,** so what runs is exactly what was scanned. Fix in 3e.
 7. **Test coverage is 66.6%.** Add tests for the store's error paths and the migration runner. Any time.
 
 ## Risks to know about
