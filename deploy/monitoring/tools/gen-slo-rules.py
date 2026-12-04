@@ -6,6 +6,7 @@ import pathlib
 
 PROBE = 'probe_success{instance="https://plan.upenderbattu.com/readyz"}'
 REAL = 'route!~"/healthz|/readyz"'
+B = "plantracker_http_request_duration_seconds_bucket"
 WINDOWS = ["5m", "30m", "1h", "2h", "6h", "1d", "3d", "30d"]
 
 SLOS = {
@@ -17,9 +18,11 @@ SLOS = {
     ),
     "latency": (
         0.95,
+        # Denominator: the +Inf bucket, only for series that also have the 0.3
+        # bucket, so pods built before that bucket existed don't count as slow.
         lambda w: (
-            f'1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{{{REAL},le="0.3"}}[{w}]))'
-            f" / sum(rate(plantracker_http_request_duration_seconds_count{{{REAL}}}[{w}])))"
+            f'1 - (sum(rate({B}{{{REAL},le="0.3"}}[{w}]))'
+            f' / sum(rate({B}{{{REAL},le="+Inf"}}[{w}]) and ignoring(le) rate({B}{{{REAL},le="0.3"}}[{w}])))'
         ),
         "95% of real requests (not probes or health checks) finish in under 300 ms, over 30 days",
     ),

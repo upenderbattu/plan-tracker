@@ -56,28 +56,28 @@ spec:
       interval: 30s
       rules:
         - record: slo:plantracker_latency:error_ratio_rate5m
-          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[5m])) / sum(rate(plantracker_http_request_duration_seconds_count{route!~"/healthz|/readyz"}[5m])))
+          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[5m])) / sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="+Inf"}[5m]) and ignoring(le) rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[5m])))
           labels: {slo: latency}
         - record: slo:plantracker_latency:error_ratio_rate30m
-          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[30m])) / sum(rate(plantracker_http_request_duration_seconds_count{route!~"/healthz|/readyz"}[30m])))
+          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[30m])) / sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="+Inf"}[30m]) and ignoring(le) rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[30m])))
           labels: {slo: latency}
         - record: slo:plantracker_latency:error_ratio_rate1h
-          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[1h])) / sum(rate(plantracker_http_request_duration_seconds_count{route!~"/healthz|/readyz"}[1h])))
+          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[1h])) / sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="+Inf"}[1h]) and ignoring(le) rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[1h])))
           labels: {slo: latency}
         - record: slo:plantracker_latency:error_ratio_rate2h
-          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[2h])) / sum(rate(plantracker_http_request_duration_seconds_count{route!~"/healthz|/readyz"}[2h])))
+          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[2h])) / sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="+Inf"}[2h]) and ignoring(le) rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[2h])))
           labels: {slo: latency}
         - record: slo:plantracker_latency:error_ratio_rate6h
-          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[6h])) / sum(rate(plantracker_http_request_duration_seconds_count{route!~"/healthz|/readyz"}[6h])))
+          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[6h])) / sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="+Inf"}[6h]) and ignoring(le) rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[6h])))
           labels: {slo: latency}
         - record: slo:plantracker_latency:error_ratio_rate1d
-          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[1d])) / sum(rate(plantracker_http_request_duration_seconds_count{route!~"/healthz|/readyz"}[1d])))
+          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[1d])) / sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="+Inf"}[1d]) and ignoring(le) rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[1d])))
           labels: {slo: latency}
         - record: slo:plantracker_latency:error_ratio_rate3d
-          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[3d])) / sum(rate(plantracker_http_request_duration_seconds_count{route!~"/healthz|/readyz"}[3d])))
+          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[3d])) / sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="+Inf"}[3d]) and ignoring(le) rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[3d])))
           labels: {slo: latency}
         - record: slo:plantracker_latency:error_ratio_rate30d
-          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[30d])) / sum(rate(plantracker_http_request_duration_seconds_count{route!~"/healthz|/readyz"}[30d])))
+          expr: 1 - (sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[30d])) / sum(rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="+Inf"}[30d]) and ignoring(le) rate(plantracker_http_request_duration_seconds_bucket{route!~"/healthz|/readyz",le="0.3"}[30d])))
           labels: {slo: latency}
         - record: slo:plantracker_latency:objective
           expr: vector(0.95)

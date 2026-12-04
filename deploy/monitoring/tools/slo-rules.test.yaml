@@ -47,6 +47,8 @@ tests:
     input_series:
       - series: 'plantracker_http_request_duration_seconds_bucket{route="/api/w/{token}", le="0.3"}'
         values: '0x60'
+      - series: 'plantracker_http_request_duration_seconds_bucket{route="/api/w/{token}", le="+Inf"}'
+        values: '0+0.1x60'
       - series: 'plantracker_http_request_duration_seconds_count{route="/api/w/{token}"}'
         values: '0+0.1x60'
     alert_rule_test:
@@ -59,8 +61,13 @@ tests:
     input_series:
       - series: 'plantracker_http_request_duration_seconds_bucket{route="/api/w/{token}", le="0.3"}'
         values: '0x60'
+      - series: 'plantracker_http_request_duration_seconds_bucket{route="/api/w/{token}", le="+Inf"}'
+        values: '0+5x60'
       - series: 'plantracker_http_request_duration_seconds_count{route="/api/w/{token}"}'
         values: '0+5x60'
+      # An old pod without the 0.3 bucket, all its requests counted: must not count as slow.
+      - series: 'plantracker_http_request_duration_seconds_bucket{route="/api/w/{token}", le="+Inf", pod="old"}'
+        values: '0+50x60'
     alert_rule_test:
       - eval_time: 60m
         alertname: PlanTrackerLatencyBudgetBurnFast
@@ -69,3 +76,27 @@ tests:
             exp_annotations:
               summary: "plan-tracker latency SLO: error budget burning fast"
               description: "SLO: 95% of real requests (not probes or health checks) finish in under 300 ms, over 30 days. At this rate the 30-day error budget is gone in about 2 days. Dashboard: Grafana, Plan tracker SLOs."
+
+  # Busy, all fast, plus an old pod without the 0.3 bucket: no alert.
+  - interval: 1m
+    input_series:
+      - series: 'plantracker_http_request_duration_seconds_bucket{route="/", le="0.3", pod="new"}'
+        values: '0+5x60'
+      - series: 'plantracker_http_request_duration_seconds_bucket{route="/", le="+Inf", pod="new"}'
+        values: '0+5x60'
+      - series: 'plantracker_http_request_duration_seconds_count{route="/", pod="new"}'
+        values: '0+5x60'
+      - series: 'plantracker_http_request_duration_seconds_bucket{route="/", le="+Inf", pod="old"}'
+        values: '0+5x60'
+      - series: 'plantracker_http_request_duration_seconds_count{route="/", pod="old"}'
+        values: '0+5x60'
+    promql_expr_test:
+      - expr: slo:plantracker_latency:error_ratio_rate30m
+        eval_time: 60m
+        exp_samples:
+          - labels: 'slo:plantracker_latency:error_ratio_rate30m{slo="latency"}'
+            value: 0
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PlanTrackerLatencyBudgetBurnFast
+        exp_alerts: []
