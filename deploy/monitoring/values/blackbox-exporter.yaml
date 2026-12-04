@@ -1,0 +1,15 @@
+# Synthetic checks of the public address (DNS, TLS, Traefik, app, database).
+# The targets are Probe objects in deploy/monitoring/manifests.
+fullnameOverride: blackbox
+config:
+  modules:
+    http_2xx:
+      prober: http
+      timeout: 5s
+      http:
+        preferred_ip_protocol: ip4
+        valid_status_codes: [200]
+        fail_if_not_ssl: true
+resources:
+  requests: {cpu: 10m, memory: 32Mi}
+  limits: {memory: 64Mi}

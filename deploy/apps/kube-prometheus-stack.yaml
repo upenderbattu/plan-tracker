@@ -1,0 +1,31 @@
+# Step 4 (observability). Values: deploy/monitoring/values/kube-prometheus-stack.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: default
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: 94.5.0
+      helm:
+        releaseName: kube-prometheus-stack
+        valueFiles:
+          - $repo/deploy/monitoring/values/kube-prometheus-stack.yaml
+    - repoURL: git@github.com:upenderbattu/plan-tracker.git
+      targetRevision: main
+      ref: repo
+    # Grafana's admin password and the alert URLs (ntfy, Healthchecks), sealed.
+    - repoURL: git@github.com:upenderbattu/plan-tracker.git
+      targetRevision: main
+      path: deploy/monitoring/secrets
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]

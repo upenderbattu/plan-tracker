@@ -1,0 +1,112 @@
+# Prometheus, Alertmanager, Grafana, node-exporter and kube-state-metrics.
+# Nothing here is exposed to the internet: use kubectl port-forward over Tailscale.
+fullnameOverride: kps
+
+# k3s runs the scheduler, controller manager, proxy and etcd inside the k3s
+# process, not as scrapeable pods, so these targets would only ever be "down".
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeProxy: {enabled: false}
+kubeEtcd: {enabled: false}
+defaultRules:
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+    windows: false
+
+prometheus:
+  prometheusSpec:
+    # Pick up ServiceMonitors, PodMonitors, Probes and rules from every namespace,
+    # not only ones labelled for this Helm release.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    scrapeConfigSelectorNilUsesHelmValues: false
+    retention: 31d # the SLO window is 30 days
+    retentionSize: 15GB
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources: {requests: {storage: 20Gi}}
+    resources:
+      requests: {cpu: 100m, memory: 512Mi}
+      limits: {memory: 2Gi}
+
+alertmanager:
+  alertmanagerSpec:
+    # Mounted at /etc/alertmanager/secrets/alert-urls/; keys ntfy and healthchecks.
+    # Sealed by deploy/scripts/seal-alert-urls.sh; URLs never sit in Git in clear.
+    secrets: [alert-urls]
+    storage:
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources: {requests: {storage: 1Gi}}
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 128Mi}
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: ntfy
+      group_by: [alertname, namespace]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+      routes:
+        # Dead man's switch: Watchdog always fires; every minute it pings
+        # Healthchecks.io, which alerts (to ntfy) when the pings stop, i.e. when
+        # the server, Prometheus or Alertmanager is down.
+        - matchers: ['alertname = "Watchdog"']
+          receiver: healthchecks
+          group_wait: 0s
+          group_interval: 1m
+          repeat_interval: 1m
+        - matchers: ['alertname = "InfoInhibitor"']
+          receiver: "null"
+        - matchers: ['severity = "info"']
+          receiver: "null"
+    inhibit_rules:
+      # A critical alert silences the warning of the same name and namespace.
+      - source_matchers: ['severity = "critical"']
+        target_matchers: ['severity = "warning"']
+        equal: [alertname, namespace]
+      # The app is down: don't also page about every SLO burning because of it.
+      - source_matchers: ['alertname = "PlanTrackerDown"']
+        target_matchers: ['slo =~ ".+"']
+    receivers:
+      - name: "null"
+      - name: ntfy
+        webhook_configs:
+          # https://ntfy.sh/<topic>?template=alertmanager (ntfy's built-in template)
+          - url_file: /etc/alertmanager/secrets/alert-urls/ntfy
+            send_resolved: true
+      - name: healthchecks
+        webhook_configs:
+          - url_file: /etc/alertmanager/secrets/alert-urls/healthchecks
+            send_resolved: false
+
+grafana:
+  admin:
+    existingSecret: grafana-admin # sealed, random; see deploy/README.md to read it
+  persistence: {enabled: false} # dashboards and data sources all come from Git
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: loki
+      url: http://loki.monitoring.svc:3100
+      access: proxy
+  resources:
+    requests: {cpu: 20m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+prometheusOperator:
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
