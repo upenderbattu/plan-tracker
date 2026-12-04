@@ -1,0 +1,9 @@
+# Node drains (k3s upgrades, reboots) must leave at least one pod serving.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: plan-tracker
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {{- include "pt.labels" . | nindent 6 }}

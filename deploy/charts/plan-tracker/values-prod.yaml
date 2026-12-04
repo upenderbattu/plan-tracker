@@ -1,0 +1,3 @@
+# Production values, read by deploy/apps/plan-tracker-app.yaml.
+image:
+  tag: sha-f7179ac619384b326d29fffff2be9bcb8c2f0975

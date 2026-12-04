@@ -1,0 +1,23 @@
+# Only the app may reach the database; the CloudNativePG operator may manage
+# it; Prometheus (step 4) may scrape its metrics. Outbound stays open: the
+# backup sidecar must reach Oracle Object Storage.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: plan-db
+spec:
+  podSelector:
+    matchLabels: {cnpg.io/cluster: plan-db}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: plan-tracker}
+      ports: [{port: 5432}]
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: cnpg-system}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports: [{port: 9187}]
