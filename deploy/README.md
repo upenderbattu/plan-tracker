@@ -14,6 +14,8 @@ platform/   cluster-wide objects that need those add-ons (issuers, Traefik tweak
 | cert-manager | Let's Encrypt certificates | v1.21.3 |
 | sealed-secrets | Secrets that are safe to commit | chart 2.22.0 (v0.41.2) |
 | cloudnative-pg | Postgres operator (database in 3c) | chart 0.29.2 (v1.30.2) |
+| barman-cloud-plugin | CNPG backups to object storage | chart 0.9.0 (v0.16.0) |
+| plan-tracker | Postgres `plan-db` (17.12), backups, and the app from 3d on | - |
 | platform | ClusterIssuers, Traefik `externalTrafficPolicy: Local`, a staging test certificate | - |
 
 To upgrade an add-on, change `targetRevision`, push, and watch it sync.

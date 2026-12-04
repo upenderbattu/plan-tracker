@@ -8,7 +8,7 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 | --- | --- |
 | 1. Plan tab (front end) | Done, live on Netlify |
 | 2. Go API + Postgres, Coach tab, trainee link, CI (tests, Trivy, multi-arch image to GHCR) | Done, runs locally with `docker compose up`; not deployed yet |
-| 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | In progress: 3a and 3b done (2026-12-04: `plan-prod` with k3s, Tailscale-only admin; Argo CD app of apps, cert-manager, Sealed Secrets, CNPG operator; staging certificate issued). Next: 3c database |
+| 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | In progress: 3a, 3b and 3c done (2026-12-04: `plan-prod` with k3s, Tailscale-only admin; Argo CD app of apps, cert-manager, Sealed Secrets; CNPG Postgres 17 with Barman Cloud Plugin backups to OCI, restore drill passed in 85 s). Next: 3d, the app on the cluster |
 | 4. Observability and SLOs | After 3 |
 | 5. Diet sync through the API | After 4 |
 | 6. Chaos, incidents, postmortems | After 5 |
@@ -70,7 +70,7 @@ Goal: the app and API live at `https://plan.upenderbattu.com`, deployed by Argo 
 
 ### 3c. Database with CloudNativePG (1 session)
 
-- One Postgres instance (single node, so no real HA; be honest about that), daily base backups plus WAL archiving to OCI Object Storage.
+- One Postgres instance (single node, so no real HA; be honest about that), daily base backups plus WAL archiving to OCI Object Storage. Done with the Barman Cloud Plugin (CNPG's built-in backups are deprecated, removed in 1.32) and a least-privilege OCI user; see `ops/drills/`.
 - **Restore drill:** restore into a new cluster from the backup and check the workouts are there. A backup is only real once restored. Do it by hand once, then turn it into the `restore-drill` skill.
 - **Done when:** a scheduled backup exists in the bucket and the restore drill passes.
 - **Interview topics:** StatefulSets and PVCs, operators, RPO/RTO, point-in-time recovery, why "backups untested = no backups".
