@@ -1,0 +1,13 @@
+# k3s installs Traefik itself; this adjusts it. externalTrafficPolicy: Local
+# keeps the real client IP (instead of the node's), so the API's login limiter
+# counts each client separately (review issue 1 in docs/ROADMAP.md).
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    service:
+      spec:
+        externalTrafficPolicy: Local

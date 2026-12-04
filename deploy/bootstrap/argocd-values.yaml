@@ -1,0 +1,14 @@
+# Argo CD settings. Used twice: by the one-time `helm install` in README.md,
+# then by Argo CD itself (apps/argocd.yaml), so later changes go through git.
+
+# No SSO: one admin, reached over Tailscale with kubectl port-forward.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+
+configs:
+  params:
+    # Argo CD's UI is never exposed through the ingress; it is only reached
+    # through `kubectl port-forward` over Tailscale.
+    server.insecure: true

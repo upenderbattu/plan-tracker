@@ -1,0 +1,30 @@
+name: Manifests CI
+
+on:
+  push:
+    branches: [main]
+    paths: ["deploy/**", ".github/workflows/manifests.yml"]
+  pull_request:
+    paths: ["deploy/**", ".github/workflows/manifests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kubeconform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          sudo mv kubeconform /usr/local/bin/
+      - name: Validate Kubernetes and CRD manifests
+        # Argo CD and cert-manager objects are checked against the community CRD
+        # schema catalog; k3s's HelmChartConfig has no published schema.
+        run: >-
+          kubeconform -strict -summary -ignore-missing-schemas
+          -schema-location default
+          -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          deploy/bootstrap/root.yaml deploy/apps deploy/platform

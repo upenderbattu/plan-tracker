@@ -1,0 +1,31 @@
+# Let's Encrypt, proving domain ownership with an HTTP challenge served by
+# Traefik. Use "staging" first: its certificates aren't trusted by browsers, but
+# it has no strict rate limits, so mistakes cost nothing. No contact email:
+# Let's Encrypt no longer sends expiry mail, and cert-manager renews on its own.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-staging-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-prod-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik

@@ -1,0 +1,19 @@
+# The CloudNativePG operator. The database itself comes in step 3c.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cloudnative-pg
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://cloudnative-pg.github.io/charts
+    chart: cloudnative-pg
+    targetRevision: 0.29.2
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cnpg-system
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    # The operator's CRDs are too large for client-side apply's annotation.
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]

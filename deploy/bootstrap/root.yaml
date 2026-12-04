@@ -1,0 +1,20 @@
+# The one Application applied by hand. It points Argo CD at deploy/apps, and
+# everything else (including Argo CD itself) is defined there ("app of apps").
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:upenderbattu/plan-tracker.git
+    targetRevision: main
+    path: deploy/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
