@@ -49,8 +49,27 @@ All over Tailscale, with `KUBECONFIG=~/.kube/plan-prod.yaml`.
 4. Watch it converge:
    ```
    kubectl -n argocd get applications -w
-   kubectl -n cert-test get certificate plan-staging   # READY=True means step 3b is done
+   kubectl -n plan-tracker get certificate plan-tracker-tls   # READY=True: HTTPS works
    ```
+
+## The app (step 3d)
+
+`charts/plan-tracker` is the app's Helm chart; `apps/plan-tracker-app.yaml` deploys it
+with `values-prod.yaml` (the image tag) to https://plan.upenderbattu.com. Its two
+secrets are sealed by you, from the repo root, with the cluster reachable:
+
+```
+deploy/scripts/seal-coach-password.sh   # prompts for the coach password (hidden), seals its bcrypt hash
+deploy/scripts/seal-ghcr-pull.sh        # prompts for a GitHub token with read:packages, seals the pull secret
+```
+
+Commit the two `deploy/plan-tracker/*.sealedsecret.yaml` files; only this cluster can
+decrypt them. Rerun a script to rotate. Check a rollout:
+
+```
+kubectl -n plan-tracker get pods,certificate,ingress
+curl -sI https://plan.upenderbattu.com/login
+```
 
 ## Argo CD UI
 

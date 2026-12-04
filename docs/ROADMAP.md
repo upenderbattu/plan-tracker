@@ -8,7 +8,7 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 | --- | --- |
 | 1. Plan tab (front end) | Done, live on Netlify |
 | 2. Go API + Postgres, Coach tab, trainee link, CI (tests, Trivy, multi-arch image to GHCR) | Done, runs locally with `docker compose up`; not deployed yet |
-| 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | In progress: 3a, 3b and 3c done (2026-12-04: `plan-prod` with k3s, Tailscale-only admin; Argo CD app of apps, cert-manager, Sealed Secrets; CNPG Postgres 17 with Barman Cloud Plugin backups to OCI, restore drill passed in 85 s). Next: 3d, the app on the cluster |
+| 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | In progress: 3a to 3d done (2026-12-04: `plan-prod` with k3s, Tailscale-only admin; Argo CD app of apps, cert-manager, Sealed Secrets; CNPG Postgres 17 with Barman Cloud Plugin backups to OCI, restore drill passed in 85 s; the app live at https://plan.upenderbattu.com with a Let's Encrypt certificate). Next: 3e |
 | 4. Observability and SLOs | After 3 |
 | 5. Diet sync through the API | After 4 |
 | 6. Chaos, incidents, postmortems | After 5 |
@@ -76,6 +76,8 @@ Goal: the app and API live at `https://plan.upenderbattu.com`, deployed by Argo 
 - **Interview topics:** StatefulSets and PVCs, operators, RPO/RTO, point-in-time recovery, why "backups untested = no backups".
 
 ### 3d. The app on the cluster (1 session)
+
+**Done 2026-12-04.** Checked from outside: HTTP redirects to HTTPS (301), the certificate is from Let's Encrypt (expires 2027-03-04, cert-manager renews it), `/` and `/app.js` redirect to `/login` without a session, the CSP and security headers are set, a wrong password gets 401, the metrics port is not reachable, and a pod without the app label cannot reach Postgres. Still to do by you: log in on the phone and open the trainee link on mobile data. Seen on the first rollout: the image pull failed with 401 for about 3 minutes, most likely because the pods started before the pull secret was unsealed; it recovered on its own (backoff retry).
 
 - Review issues 1 and 2 and the login in front of the diet pages were done early (2026-12-04). Remaining here: Traefik's `externalTrafficPolicy: Local` (see issue 1).
 - Helm chart `deploy/charts/plan-tracker`: Deployment (2 replicas, rolling update with maxUnavailable 0), readiness/liveness probes, CPU/memory requests and limits, `securityContext` (non-root, read-only root filesystem, all capabilities dropped), PodDisruptionBudget, Service, Ingress with TLS, NetworkPolicy (only Traefik may reach the app; only the app may reach Postgres).
