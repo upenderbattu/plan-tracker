@@ -34,6 +34,13 @@ spec:
           # so the pod runs exactly the image CI scanned.
           image: "{{ .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Keep serving for a few seconds after the pod is marked terminating, so
+          # Traefik drops it from its endpoints before the app stops listening.
+          # Without this, a rollout dropped ~6% of requests (12 of 199, 2026-12-04).
+          # Built-in sleep action: the distroless image has no sleep binary.
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}
           ports:
             - {name: http, containerPort: 8080}
             - {name: metrics, containerPort: 9090}
