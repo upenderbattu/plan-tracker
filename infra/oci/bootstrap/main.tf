@@ -85,6 +85,19 @@ resource "oci_budget_alert_rule" "forecast" {
   message        = "Oracle Cloud forecasts spending this month. Always Free should be $0."
 }
 
+# On Pay As You Go, going past the free allowance would be billed rather than
+# blocked. This quota makes Oracle refuse it instead: the plan-tracker
+# compartment can never use more Arm than the Always Free 4 OCPU / 24 GB.
+resource "oci_limits_quota" "free_tier_cap" {
+  compartment_id = var.tenancy_ocid
+  name           = "plan-tracker-free-tier-cap"
+  description    = "Keep plan-tracker within the Always Free Arm allowance."
+  statements = [
+    "set compute-core quota standard-a1-core-count to 4 in compartment ${oci_identity_compartment.plan_tracker.name}",
+    "set compute-memory quota standard-a1-memory-count to 24 in compartment ${oci_identity_compartment.plan_tracker.name}",
+  ]
+}
+
 output "compartment_id" {
   value = oci_identity_compartment.plan_tracker.id
 }
