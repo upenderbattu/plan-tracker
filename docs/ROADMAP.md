@@ -8,7 +8,7 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 | --- | --- |
 | 1. Plan tab (front end) | Done, live on Netlify |
 | 2. Go API + Postgres, Coach tab, trainee link, CI (tests, Trivy, multi-arch image to GHCR) | Done, runs locally with `docker compose up`; not deployed yet |
-| 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | In progress: 3a done (server `plan-prod` up, k3s, Tailscale-only admin); 3b installed except the git deploy key |
+| 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | In progress: 3a and 3b done (2026-12-04: `plan-prod` with k3s, Tailscale-only admin; Argo CD app of apps, cert-manager, Sealed Secrets, CNPG operator; staging certificate issued). Next: 3c database |
 | 4. Observability and SLOs | After 3 |
 | 5. Diet sync through the API | After 4 |
 | 6. Chaos, incidents, postmortems | After 5 |
