@@ -6,9 +6,9 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 
 | Step | Status |
 | --- | --- |
-| 1. Plan tab (front end) | Done, live on Netlify |
+| 1. Plan tab (front end) | Done |
 | 2. Go API + Postgres, Coach tab, trainee link, CI (tests, Trivy, multi-arch image to GHCR) | Done, runs locally with `docker compose up`; not deployed yet |
-| 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | In progress: 3a to 3d done (2026-12-04: `plan-prod` with k3s, Tailscale-only admin; Argo CD app of apps, cert-manager, Sealed Secrets; CNPG Postgres 17 with Barman Cloud Plugin backups to OCI, restore drill passed in 85 s; the app live at https://plan.upenderbattu.com with a Let's Encrypt certificate; 3e release pipeline live: scanned-by-digest images released by CI, rolled back by git revert). Remaining in 3e: your phone's data move, then retiring Netlify |
+| 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | Done 2026-12-04 (3a to 3e: `plan-prod` with k3s, Tailscale-only admin; Argo CD app of apps, cert-manager, Sealed Secrets; CNPG Postgres 17 with Barman Cloud Plugin backups to OCI, restore drill passed in 85 s; the app live at https://plan.upenderbattu.com with a Let's Encrypt certificate; 3e release pipeline live: scanned-by-digest images released by CI, rolled back by git revert). Phone data moved and the Netlify deploy retired the same day. Step 3 done; next: step 4 |
 | 4. Observability and SLOs | After 3 |
 | 5. Diet sync through the API | After 4 |
 | 6. Chaos, incidents, postmortems | After 5 |
@@ -90,7 +90,9 @@ Goal: the app and API live at `https://plan.upenderbattu.com`, deployed by Argo 
 
 ### 3e. Hands-off releases and the move off Netlify (1 session)
 
-**Release pipeline done 2026-12-04.** API CI now runs test → image (multi-arch push) → scan (Trivy on the pushed image by digest, linux/amd64 and linux/arm64, both must pass) → release (commits `tag` + `digest` into `values-prod.yaml`; the chart deploys `tag@digest`). Measured:
+**Done 2026-12-04.** Your phone's data was exported from Netlify and imported at the new address; the Netlify deploy workflow and `netlify.toml` are removed (the Netlify project and its `NETLIFY_AUTH_TOKEN` secret are yours to delete).
+
+**Release pipeline:** API CI now runs test → image (multi-arch push) → scan (Trivy on the pushed image by digest, linux/amd64 and linux/arm64, both must pass) → release (commits `tag` + `digest` into `values-prod.yaml`; the chart deploys `tag@digest`). Measured:
 
 | Check | Result |
 | --- | --- |

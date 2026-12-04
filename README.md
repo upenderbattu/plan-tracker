@@ -1,6 +1,6 @@
 # Plan Tracker
 
-A phone-first web app for daily diet, macros, supplements and weekly progress. No build step, no server, no accounts. Everything you log stays in your own browser (localStorage); the code contains none of your health data.
+A phone-first web app for daily diet, macros, supplements and weekly progress, plus coach workouts and a trainee link. No front-end build step. Everything you log stays in your own browser (localStorage); the code contains none of your health data.
 
 ## What it does
 
@@ -10,7 +10,7 @@ A phone-first web app for daily diet, macros, supplements and weekly progress. N
 
 ## Hosting
 
-Netlify serves the `site/` folder. Every push to `main` runs `.github/workflows/deploy.yml`, which deploys `site/` to https://plan-tracker-upen.netlify.app with the Netlify CLI. It needs one repository secret, `NETLIFY_AUTH_TOKEN` (a Netlify personal access token). You can also run it by hand from the Actions tab.
+https://plan.upenderbattu.com, behind a login (only `/login` and the trainee link are public). The Go API serves `site/` from the same image, on k3s on an Oracle Cloud Arm VM; Terraform in `infra/`, Kubernetes manifests and the Helm chart in `deploy/` (Argo CD, GitOps). Every push to `main` that touches `api/` or `site/` is tested, scanned and released by CI with no manual step; see `deploy/README.md` (releases, rollback) and `docs/ROADMAP.md`. Until 2026-12-04 the app was on Netlify (plan-tracker-upen.netlify.app); that deploy is retired.
 
 Install on your phone: iPhone Safari → Share → Add to Home Screen. Android Chrome → menu → Install app.
 
@@ -33,9 +33,7 @@ docker compose up --build           # app + API on http://localhost:8080, metric
 
 Tests run against a real Postgres: `TEST_DATABASE_URL=postgres://... go test -race ./...` in `api/`.
 
-CI (`.github/workflows/api.yml`): gofmt, vet, tests with the race detector against Postgres, image build, Trivy scan (fails on fixable HIGH/CRITICAL), then a multi-arch (amd64 + arm64) image pushed to `ghcr.io/upenderbattu/plan-tracker-api` on `main`.
-
-Until the API runs on its own server, the Netlify site has no API: the Coach tab says so and everything else works as before.
+CI (`.github/workflows/api.yml`): gofmt, vet, tests with the race detector against Postgres, image build, Trivy scan (fails on fixable HIGH/CRITICAL), then a multi-arch (amd64 + arm64) image pushed to `ghcr.io/upenderbattu/plan-tracker-api` on `main`, scanned again by digest for both architectures, and released by a CI commit to `deploy/charts/plan-tracker/values-prod.yaml`.
 
 ## Things to know
 
