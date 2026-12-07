@@ -38,7 +38,7 @@ KUBECONFIG=~/.kube/plan-prod.yaml ops/drills/app-down-drill.sh
 
 | Date | Result | Alert firing | Phone | Back after restore | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-07 | PASS | 3 min 5 s | ~3 min 35 s (30 s group wait) | 16 s | Goal: page within 5 minutes. Outage 3 min 45 s + 16 s. |
+| 2026-12-07 | PASS | 3 min 5 s | ~3 min 35 s (30 s group wait), confirmed on the phone | 16 s | Goal: page within 5 minutes. Outage 3 min 45 s + 16 s. |
 
 **Where the time goes:** the alert needs 2 minutes of failed checks
 (`max_over_time(...[2m]) == 0`) plus `for: 1m`, so one blip never pages; then
