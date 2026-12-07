@@ -46,6 +46,13 @@ type Plan struct {
 		Rest      bool   `json:"rest"`
 	} `json:"week"`
 	Rotation [][]string `json:"rotation"` // [lunch food, lunch label, dinner food, dinner label]
+	// Shop drives the app's shopping list; the server only checks it is complete.
+	Shop struct {
+		Items map[string]struct {
+			N string `json:"n"`
+		} `json:"items"`
+		Uses map[string][][2]any `json:"uses"` // food or supplement id -> [item, amount]
+	} `json:"shop"`
 }
 
 func loadPlan(staticDir string) (*Plan, error) {
@@ -64,6 +71,20 @@ func loadPlan(staticDir string) (*Plan, error) {
 		for _, id := range append(append([]string{}, m.Base...), m.Choices...) {
 			if _, ok := p.Foods[id]; !ok {
 				return nil, fmt.Errorf("plan.json: meal %s uses unknown food %q", m.ID, id)
+			}
+		}
+	}
+	for id := range p.Foods {
+		if len(p.Shop.Uses[id]) == 0 {
+			return nil, fmt.Errorf("plan.json: food %q has no shop.uses entry (shopping list)", id)
+		}
+	}
+	for id, uses := range p.Shop.Uses {
+		for _, u := range uses {
+			item, _ := u[0].(string)
+			_, isNum := u[1].(float64)
+			if _, ok := p.Shop.Items[item]; !ok || !isNum {
+				return nil, fmt.Errorf("plan.json: shop.uses[%q] has a bad entry %v", id, u)
 			}
 		}
 	}

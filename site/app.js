@@ -8,7 +8,8 @@ const KEY = 'plan_tracker_v1';
 // connector (api/plan.go). sw.js caches it, so the app still starts offline.
 const PLAN = await (await fetch('plan.json')).json();
 const F = PLAN.foods, MEALS = PLAN.meals, SUPPS = PLAN.supplements, TRAIN = PLAN.training,
-  LIGHT_DAYS = PLAN.lightDays, DEFAULTS = PLAN.defaults, WEEK = PLAN.week, ROTATION = PLAN.rotation;
+  LIGHT_DAYS = PLAN.lightDays, DEFAULTS = PLAN.defaults, WEEK = PLAN.week, ROTATION = PLAN.rotation,
+  SHOP = PLAN.shop;
 
 /* ---------- small helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -309,6 +310,7 @@ function viewPlan() {
   h += `<div class="card"><div class="row between"><div><div class="mute small">${esc(w.train)}${w.rest ? ' · rest-day calories' : ''}</div><strong>${doneN} of ${trackable.length} done</strong></div><div style="text-align:right"><strong>${fmt(t.k)} / ${fmt(kt)} kcal</strong><div class="mute small">${fmt(t.p)} / ${fmt(S.settings.p)} g protein</div></div></div>`;
   h += `<div class="bar" style="margin-top:10px"><i style="width:${Math.round(doneN / trackable.length * 100)}%"></i></div></div>`;
   h += askClaude(d);
+  h += `<div class="chips" style="margin:-4px 0 12px"><button class="chip" data-act="tab" data-id="shop">Shopping list (7 days)</button></div>`;
   h += `<div class="card plan">`;
   for (const x of items) {
     const done = itemDone(day, x), isNext = next && next.id === x.id;
@@ -329,6 +331,84 @@ function viewPlan() {
   }
   h += `</div><div class="mute small" style="margin:0 4px 12px">Tap a circle to log everything in that step (meal, supplements, water, training). Tap again to undo. Edit details on the Today tab.</div>`;
   return h;
+}
+
+/* ---------- Shopping list ---------- */
+// Seven days of the plan as you see it on the Plan tab (rest-day cuts, protein
+// swaps, Claude's changes) added up into what to buy, using plan.json's shop
+// table. Ticks are per device and reset when the start day changes.
+const SHOP_KEY = 'plan_tracker_shop_v1';
+function shopState() {
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem(SHOP_KEY)); } catch (e) { /* start fresh */ }
+  // A list for a week that is already over starts again from today.
+  return st && st.start && addDays(st.start, 6) >= today() ? st : {start:today(), have:{}};
+}
+function saveShop(st) { try { localStorage.setItem(SHOP_KEY, JSON.stringify(st)); } catch (e) { storageOK = false; } }
+
+function shopList(start) {
+  const need = {}, other = [], doses = {};
+  const use = (id, q) => { for (const [item, a] of SHOP.uses[id]) need[item] = (need[item] || 0) + a * q; };
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(start, i);
+    for (const x of planItems(d)) {
+      if (x.meal && x.changed) {
+        for (const it of x.changed.items) {
+          const f = it.food && F[it.food];
+          if (f && SHOP.uses[it.food]) use(it.food, f.k ? Math.round((+it.k || 0) / f.k * 4) / 4 || 1 : 1);
+          else other.push({d, name:it.name});
+        }
+      } else if (x.meal) for (const id of mealFoods(MEALS.find(m => m.id === x.meal), d, x.choice, true)) use(id, 1);
+      for (const sid of x.supps || []) {
+        const sup = SUPPS.find(q => q.id === sid);
+        if (SHOP.uses[sid]) use(sid, 1);
+        else if (sup.food) use(sup.food, 1);
+        else { const l = sup.l.replace(/\s*\(.*\)$/, ''); doses[l] = (doses[l] || 0) + 1; }
+      }
+    }
+  }
+  return {need, other, doses};
+}
+
+function shopAmount(it, v) {
+  if (!it.u) return 'check stock';
+  if (it.u === 'g' || it.u === 'ml') {
+    const r = Math.ceil(v / 10) * 10;
+    const big = r >= 1000 ? fmt(r / 1000, 1) + (it.u === 'g' ? ' kg' : ' L') : r + ' ' + it.u;
+    return it.each ? `${big} (about ${Math.ceil(v / it.each)})` : big;
+  }
+  const n = Math.ceil(v);
+  return n + ' ' + (n === 1 ? it.u.replace(/s$/, '') : it.u);
+}
+
+function viewShop() {
+  const st = shopState(), {need, other, doses} = shopList(st.start);
+  const dl = (d, o) => parse(d).toLocaleDateString('en-US', o);
+  const label = dl(st.start, {weekday:'short', month:'short', day:'numeric'}) + ' to ' + dl(addDays(st.start, 6), {weekday:'short', month:'short', day:'numeric'});
+  let h = `<div class="row between" style="margin-bottom:10px"><button data-act="shopweek" data-n="-7" aria-label="Previous week">‹</button><strong>${esc(label)}</strong><button data-act="shopweek" data-n="7" aria-label="Next week">›</button></div>`;
+  h += `<div class="chips" style="margin:0 0 12px"><button class="chip" data-act="tab" data-id="plan">Back to plan</button>${st.start !== today() ? '<button class="chip" data-act="shopweek" data-n="0">From today</button>' : ''}<button class="chip" data-act="shopcopy">Copy list</button></div>`;
+  const groups = {};
+  for (const [key, it] of Object.entries(SHOP.items)) if (need[key] !== undefined) (groups[it.g] = groups[it.g] || []).push(key);
+  const row = (key, name, amt) => { const on = !!st.have[key];
+    return `<div class="pi${on ? ' done' : ''}"><div class="grow"><div class="ptitle">${esc(name)}</div><div class="small mute">${esc(amt)}</div></div><button class="tick${on ? ' on' : ''}" data-act="shophave" data-id="${esc(key)}" aria-label="${on ? 'Unmark ' : 'Mark got '}${esc(name)}">${on ? '✓' : ''}</button></div>`; };
+  for (const [g, keys] of Object.entries(groups))
+    h += `<div class="card plan"><strong>${esc(g)}</strong>` + keys.map(k => row(k, SHOP.items[k].n, shopAmount(SHOP.items[k], need[k]))).join('') + `</div>`;
+  if (other.length) h += `<div class="card plan"><strong>From changed meals</strong>` +
+    other.map((o, i) => row('o:' + o.d + ':' + i, o.name, dl(o.d, {weekday:'short', month:'short', day:'numeric'}))).join('') + `</div>`;
+  if (Object.keys(doses).length) h += `<div class="card plan"><strong>Supplements (doses this week)</strong>` +
+    Object.entries(doses).map(([l, n]) => row('s:' + l, l, n + ' dose' + (n === 1 ? '' : 's'))).join('') + `</div>`;
+  h += `<div class="mute small" style="margin:0 4px 12px">From the plan for these 7 days, including swaps and Claude's changes. Rice and dal are dry weight. Tick what you have or bought; ticks stay on this device.</div>`;
+  return h;
+}
+
+function shopText() {
+  const st = shopState(), {need, other, doses} = shopList(st.start);
+  const lines = ['Shopping list from ' + st.start];
+  for (const [key, it] of Object.entries(SHOP.items))
+    if (need[key] !== undefined && !st.have[key]) lines.push('- ' + it.n + ': ' + shopAmount(it, need[key]));
+  other.forEach((o, i) => { if (!st.have['o:' + o.d + ':' + i]) lines.push('- ' + o.name + ' (' + o.d + ')'); });
+  for (const [l, n] of Object.entries(doses)) if (!st.have['s:' + l]) lines.push('- ' + l + ': ' + n + ' doses');
+  return lines.join('\n');
 }
 
 function viewToday() {
@@ -628,8 +708,8 @@ function render() {
   const app = $('#app');
   const keep = document.activeElement && document.activeElement.id;
   const scroll = window.scrollY;
-  let body = ui.tab === 'plan' ? viewPlan() : ui.tab === 'today' ? viewToday() : ui.tab === 'week' ? viewWeek() : ui.tab === 'coach' ? viewCoach() : viewSettings();
-  app.innerHTML = body + `<nav><button data-act="tab" data-id="plan" class="${ui.tab === 'plan' ? 'on' : ''}">Plan</button><button data-act="tab" data-id="today" class="${ui.tab === 'today' ? 'on' : ''}">Today</button><button data-act="tab" data-id="week" class="${ui.tab === 'week' ? 'on' : ''}">Progress</button><button data-act="tab" data-id="coach" class="${ui.tab === 'coach' ? 'on' : ''}">Coach</button><button data-act="tab" data-id="settings" class="${ui.tab === 'settings' ? 'on' : ''}">Settings</button></nav>`;
+  let body = ui.tab === 'plan' ? viewPlan() : ui.tab === 'today' ? viewToday() : ui.tab === 'week' ? viewWeek() : ui.tab === 'coach' ? viewCoach() : ui.tab === 'shop' ? viewShop() : viewSettings();
+  app.innerHTML = body + `<nav><button data-act="tab" data-id="plan" class="${ui.tab === 'plan' || ui.tab === 'shop' ? 'on' : ''}">Plan</button><button data-act="tab" data-id="today" class="${ui.tab === 'today' ? 'on' : ''}">Today</button><button data-act="tab" data-id="week" class="${ui.tab === 'week' ? 'on' : ''}">Progress</button><button data-act="tab" data-id="coach" class="${ui.tab === 'coach' ? 'on' : ''}">Coach</button><button data-act="tab" data-id="settings" class="${ui.tab === 'settings' ? 'on' : ''}">Settings</button></nav>`;
   window.scrollTo(0, scroll);
   if (keep && keep.startsWith('qa-')) { const el = document.getElementById(keep); if (el) el.focus(); }
 }
@@ -659,6 +739,12 @@ function onClick(ev) {
     ui.pick = null; addFoods(ids, m.name); render();
   }
   else if (act === 'plog') { togglePlanItem(id); render(); }
+  else if (act === 'shopweek') { const st = shopState(); st.start = Number(n) ? addDays(st.start, Number(n)) : today(); st.have = {}; saveShop(st); render(); }
+  else if (act === 'shophave') { const st = shopState(); st.have[id] = !st.have[id]; saveShop(st); render(); }
+  else if (act === 'shopcopy') {
+    const done = () => { el.textContent = 'Copied'; setTimeout(() => { el.textContent = 'Copy list'; }, 1500); };
+    try { navigator.clipboard.writeText(shopText()).then(done, () => { el.textContent = 'Copy failed'; }); } catch (e) { el.textContent = 'Copy failed'; }
+  }
   else if (act === 'askc') { try { navigator.clipboard.writeText(el.dataset.q); } catch (e) { /* the chat still opens */ } }
   else if (act === 'unplan') { (S.plan[ui.date] = S.plan[ui.date] || {})[id] = {}; save(); render(); }
   else if (act === 'del') { edit(ui.date, d => { d.entries = d.entries.filter(e => e.id !== id); }); render(); }

@@ -497,5 +497,338 @@
   "egg",
   "sardine",
   "tilapia"
- ]
+ ],
+ "shop": {
+  "_about": "Shopping list (app.js viewShop): items = what you buy, u = unit, g = shelf group, each = grams per piece (shows a count); uses = what one portion of a food (or one dose of a supplement) takes, as [item, amount]. Cooked rice and dal are converted to dry weight (about 3x and 2.5x).",
+  "items": {
+   "veg": {
+    "n": "Vegetables (mixed)",
+    "u": "g",
+    "g": "Produce"
+   },
+   "sweetpot": {
+    "n": "Sweet potato",
+    "u": "g",
+    "g": "Produce",
+    "each": 200
+   },
+   "avocado": {
+    "n": "Avocado",
+    "u": "g",
+    "g": "Produce",
+    "each": 150
+   },
+   "banana": {
+    "n": "Bananas",
+    "u": "g",
+    "g": "Produce",
+    "each": 120
+   },
+   "blueb": {
+    "n": "Blueberries (fresh or frozen)",
+    "u": "g",
+    "g": "Produce"
+   },
+   "lemon": {
+    "n": "Lemons",
+    "u": "pcs",
+    "g": "Produce"
+   },
+   "salmon": {
+    "n": "Salmon / steelhead trout",
+    "u": "g",
+    "g": "Fish, eggs, tofu"
+   },
+   "tilapia": {
+    "n": "Tilapia",
+    "u": "g",
+    "g": "Fish, eggs, tofu"
+   },
+   "sardine": {
+    "n": "Sardines",
+    "u": "cans",
+    "g": "Fish, eggs, tofu"
+   },
+   "egg": {
+    "n": "Eggs",
+    "u": "pcs",
+    "g": "Fish, eggs, tofu"
+   },
+   "tofu": {
+    "n": "Tofu (firm)",
+    "u": "g",
+    "g": "Fish, eggs, tofu"
+   },
+   "tempeh": {
+    "n": "Tempeh",
+    "u": "g",
+    "g": "Fish, eggs, tofu"
+   },
+   "cottage": {
+    "n": "1% cottage cheese",
+    "u": "g",
+    "g": "Dairy and soy milk"
+   },
+   "soymilk": {
+    "n": "Unsweetened soy milk",
+    "u": "ml",
+    "g": "Dairy and soy milk"
+   },
+   "oats": {
+    "n": "Rolled oats",
+    "u": "g",
+    "g": "Grains and pantry"
+   },
+   "rice": {
+    "n": "Rice + quinoa (dry)",
+    "u": "g",
+    "g": "Grains and pantry"
+   },
+   "lentil": {
+    "n": "Lentils / dal (dry)",
+    "u": "g",
+    "g": "Grains and pantry"
+   },
+   "oil": {
+    "n": "Olive oil",
+    "u": "ml",
+    "g": "Grains and pantry"
+   },
+   "spice": {
+    "n": "Turmeric, black pepper, cinnamon",
+    "u": "",
+    "g": "Grains and pantry"
+   },
+   "chia": {
+    "n": "Chia seeds",
+    "u": "g",
+    "g": "Nuts and seeds"
+   },
+   "flax": {
+    "n": "Ground flax",
+    "u": "g",
+    "g": "Nuts and seeds"
+   },
+   "hemp": {
+    "n": "Hemp hearts",
+    "u": "g",
+    "g": "Nuts and seeds"
+   },
+   "walnut": {
+    "n": "Walnuts",
+    "u": "g",
+    "g": "Nuts and seeds"
+   },
+   "haleem": {
+    "n": "Haleem (garden cress) seeds",
+    "u": "tsp",
+    "g": "Nuts and seeds"
+   },
+   "whey": {
+    "n": "Whey isolate",
+    "u": "g",
+    "g": "Powders"
+   },
+   "collagen": {
+    "n": "Collagen peptides",
+    "u": "g",
+    "g": "Powders"
+   },
+   "psy": {
+    "n": "Psyllium husk",
+    "u": "g",
+    "g": "Powders"
+   }
+  },
+  "uses": {
+   "whey": [
+    [
+     "whey",
+     20
+    ]
+   ],
+   "collagen": [
+    [
+     "collagen",
+     10
+    ]
+   ],
+   "banana": [
+    [
+     "banana",
+     100
+    ]
+   ],
+   "oats": [
+    [
+     "oats",
+     50
+    ]
+   ],
+   "chia": [
+    [
+     "chia",
+     10
+    ]
+   ],
+   "flax": [
+    [
+     "flax",
+     10
+    ]
+   ],
+   "hemp": [
+    [
+     "hemp",
+     10
+    ]
+   ],
+   "cottage": [
+    [
+     "cottage",
+     100
+    ]
+   ],
+   "soy150": [
+    [
+     "soymilk",
+     150
+    ]
+   ],
+   "blueb": [
+    [
+     "blueb",
+     80
+    ]
+   ],
+   "walnut": [
+    [
+     "walnut",
+     15
+    ]
+   ],
+   "psy": [
+    [
+     "psy",
+     5
+    ]
+   ],
+   "rice": [
+    [
+     "rice",
+     50
+    ]
+   ],
+   "rice100": [
+    [
+     "rice",
+     35
+    ]
+   ],
+   "lentil": [
+    [
+     "lentil",
+     40
+    ]
+   ],
+   "veg250": [
+    [
+     "veg",
+     250
+    ]
+   ],
+   "oil14": [
+    [
+     "oil",
+     15
+    ]
+   ],
+   "oil10": [
+    [
+     "oil",
+     10
+    ]
+   ],
+   "fish120": [
+    [
+     "salmon",
+     120
+    ]
+   ],
+   "fish100": [
+    [
+     "salmon",
+     100
+    ]
+   ],
+   "tofu200": [
+    [
+     "tofu",
+     200
+    ]
+   ],
+   "tofu150": [
+    [
+     "tofu",
+     150
+    ]
+   ],
+   "tempeh120": [
+    [
+     "tempeh",
+     120
+    ]
+   ],
+   "egg": [
+    [
+     "egg",
+     4
+    ]
+   ],
+   "sardine": [
+    [
+     "sardine",
+     1
+    ]
+   ],
+   "tilapia": [
+    [
+     "tilapia",
+     150
+    ]
+   ],
+   "sweetpot": [
+    [
+     "sweetpot",
+     120
+    ]
+   ],
+   "avocado": [
+    [
+     "avocado",
+     50
+    ]
+   ],
+   "golden": [
+    [
+     "soymilk",
+     200
+    ],
+    [
+     "spice",
+     0
+    ]
+   ],
+   "haleem": [
+    [
+     "haleem",
+     1
+    ],
+    [
+     "lemon",
+     0.5
+    ]
+   ]
+  }
+ }
 }
