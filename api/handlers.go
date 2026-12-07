@@ -52,6 +52,16 @@ func (a *App) routes() http.Handler {
 	mux.Handle("POST /mcp", mcpH)
 	mux.Handle("GET /mcp", mcpH)
 	mux.Handle("DELETE /mcp", mcpH)
+	// No OAuth here: the connector sends a bearer token in a request header.
+	// Answer OAuth discovery with a plain 404 (not the login redirect), so a
+	// client that probes for a sign-in service learns there is none.
+	for _, p := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server",
+		"/.well-known/openid-configuration", "/register", "/authorize", "/token"} {
+		for _, m := range []string{"GET ", "POST "} {
+			mux.HandleFunc(m+p, http.NotFound)
+			mux.HandleFunc(m+p+"/", http.NotFound)
+		}
+	}
 
 	// Trainee side: no login, just the private link.
 	mux.HandleFunc("GET /api/w/{token}", a.publicWorkouts)

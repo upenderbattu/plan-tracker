@@ -228,3 +228,13 @@ func TestMCPDayLogAndTargets(t *testing.T) {
 		t.Fatalf("list_foods = %v", foods)
 	}
 }
+
+func TestNoOAuthDiscovery(t *testing.T) {
+	e := setup(t)
+	for _, p := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp",
+		"/.well-known/oauth-authorization-server", "/register"} {
+		if code := e.do("GET", p, "", nil); code != 404 {
+			t.Errorf("GET %s = %d, want 404", p, code)
+		}
+	}
+}
