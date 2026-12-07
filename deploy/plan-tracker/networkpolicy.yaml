@@ -12,7 +12,7 @@ spec:
   ingress:
     - from:
         - podSelector:
-            matchLabels: {app: plan-tracker}
+            matchLabels: {app.kubernetes.io/name: plan-tracker}
       ports: [{port: 5432}]
     - from:
         - namespaceSelector:
