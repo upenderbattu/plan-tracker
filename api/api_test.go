@@ -107,7 +107,7 @@ func setup(t *testing.T) *testEnv {
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `TRUNCATE workouts, share_links, sessions`); err != nil {
+	if _, err := pool.Exec(ctx, `TRUNCATE workouts, share_links, sessions, diet_days, diet_settings`); err != nil {
 		t.Fatal(err)
 	}
 	hash, _ := bcrypt.GenerateFromPassword([]byte(testPassword), bcrypt.MinCost)
@@ -163,6 +163,7 @@ func TestCoachEndpointsNeedLogin(t *testing.T) {
 		{"DELETE", "/api/workouts/2026-12-03", ""},
 		{"GET", "/api/share", ""},
 		{"POST", "/api/share/rotate", ""},
+		{"POST", "/api/sync", `{"cursor":0,"days":[]}`},
 	} {
 		if code := e.do(c.method, c.path, c.body, nil); code != 401 {
 			t.Errorf("%s %s without login = %d, want 401", c.method, c.path, code)

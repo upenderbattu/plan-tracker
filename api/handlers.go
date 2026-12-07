@@ -42,6 +42,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/workouts/{date}", a.coach(a.deleteWorkout))
 	mux.HandleFunc("GET /api/share", a.coach(a.getShare))
 	mux.HandleFunc("POST /api/share/rotate", a.coach(a.rotateShare))
+	mux.HandleFunc("POST /api/sync", a.coach(a.sync)) // diet sync, step 5
 
 	// Trainee side: no login, just the private link.
 	mux.HandleFunc("GET /api/w/{token}", a.publicWorkouts)

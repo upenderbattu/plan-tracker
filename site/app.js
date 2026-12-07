@@ -106,9 +106,97 @@ function load() {
   } catch (e) { storageOK = false; }
   return fresh();
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { storageOK = false; } }
+function persist() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { storageOK = false; } }
+function save() { persist(); if (Y) markDirty(); }
 
 let S = load();
+
+/* ---------- sync with your server (step 5) ---------- */
+// This device stays the working copy and keeps working offline. Every save()
+// marks the days that changed as "dirty" with the edit time; sync() sends those
+// and brings back whatever other devices changed (api/sync.go). Per day, the
+// newer edit wins. Sync state lives next to the data, under its own key.
+const SYNC_KEY = 'plan_tracker_sync_v1';
+const OLD = 1; // first upload from a device: marked ancient, so it never overwrites the server's copy of a day
+function hash(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36) + '.' + str.length.toString(36);
+}
+const hashOf = v => hash(JSON.stringify(v));
+function freshSync() { return {cursor:0, dirty:{}, hashes:{}, sdirty:0, shash:hashOf(S.settings), last:0, status:'idle'}; }
+function loadSync() {
+  try {
+    const o = JSON.parse(localStorage.getItem(SYNC_KEY));
+    if (o && typeof o.cursor === 'number' && o.dirty && o.hashes) return o;
+  } catch (e) { /* fall through */ }
+  const o = freshSync(); // first run on this device: everything here goes up, marked old
+  for (const d in S.days) { o.dirty[d] = OLD; o.hashes[d] = hashOf(S.days[d]); }
+  if (Object.keys(S.days).length) o.sdirty = OLD;
+  return o;
+}
+let Y = loadSync();
+function saveSync() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(Y)); } catch (e) { storageOK = false; } }
+function markDirty() {
+  const now = Date.now();
+  for (const d in S.days) {
+    const h = hashOf(S.days[d]);
+    if (Y.hashes[d] !== h) { Y.hashes[d] = h; Y.dirty[d] = now; }
+  }
+  const sh = hashOf(S.settings);
+  if (Y.shash !== sh) { Y.shash = sh; Y.sdirty = now; }
+  saveSync(); scheduleSync(1500);
+}
+const pending = () => Object.keys(Y.dirty).length + (Y.sdirty ? 1 : 0);
+
+let syncing = false, syncAgain = false, syncTimer = null;
+function scheduleSync(ms) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, ms); }
+async function sync() {
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
+  const before = Y.status;
+  let changed = false;
+  try {
+    for (let round = 0; round < 25; round++) {
+      const dates = Object.keys(Y.dirty).filter(d => S.days[d]).slice(0, 200);
+      for (const d of Object.keys(Y.dirty)) if (!S.days[d]) delete Y.dirty[d];
+      const sent = {}; for (const d of dates) sent[d] = Y.dirty[d];
+      const ssent = Y.sdirty;
+      const body = {
+        cursor: Y.cursor,
+        days: dates.map(d => ({date:d, data:S.days[d], updatedAt:new Date(sent[d]).toISOString()})),
+        settings: ssent ? {data:S.settings, updatedAt:new Date(ssent).toISOString()} : null,
+      };
+      const r = await api('POST', '/api/sync', body);
+      if (r.status === 401) { Y.status = 'login'; break; }
+      if (!r.ok || !r.data) { Y.status = 'error'; break; }
+      for (const d of r.data.days) {
+        const mine = Y.dirty[d.date];
+        // Edited here since we sent it (or not sent yet) and newer than the server's: keep ours, it goes next.
+        if (mine && mine !== sent[d.date] && mine > Date.parse(d.updatedAt)) continue;
+        const h = hashOf(d.data);
+        if (Y.hashes[d.date] !== h) { S.days[d.date] = d.data; Y.hashes[d.date] = h; changed = true; }
+        delete Y.dirty[d.date];
+      }
+      const st = r.data.settings;
+      if (st && !(Y.sdirty && Y.sdirty !== ssent && Y.sdirty > Date.parse(st.updatedAt))) {
+        const h = hashOf({...DEFAULTS, ...st.data});
+        if (Y.shash !== h) { S.settings = {...DEFAULTS, ...st.data}; Y.shash = h; changed = true; }
+        Y.sdirty = 0;
+      }
+      Y.cursor = r.data.cursor; Y.last = Date.now(); Y.status = 'ok';
+      if (changed) persist();
+      saveSync();
+      if (!r.data.more && !Object.keys(Y.dirty).some(d => S.days[d] && !(d in sent))) break;
+    }
+  } catch (e) {
+    Y.status = 'offline'; // fetch failed: no network or server unreachable; the changes wait here
+  }
+  saveSync();
+  syncing = false;
+  if (changed || Y.status !== before || ui.tab === 'settings') render();
+  if (syncAgain) { syncAgain = false; scheduleSync(500); }
+}
 const ui = {tab:'plan', date:today(), pick:null, msg:''};
 
 const blank = () => ({entries:[], supps:{}, water:0, weight:'', waist:'', train:'', notes:''});
@@ -266,7 +354,7 @@ function viewToday() {
   if (!storageOK) h += `<div class="note" style="margin-bottom:12px">Your browser is blocking storage, so entries will be lost when you close this page. Turn off private browsing.</div>`;
   const days = Object.keys(S.days).length;
   const le = S.lastExport ? (Date.now() - S.lastExport) / 864e5 : null;
-  if (days >= 3 && (le === null || le > 14)) h += `<div class="note" style="margin-bottom:12px">Back up your data: Settings → Export backup. Your data lives only on this phone.</div>`;
+  if (days >= 3 && !Y.last && (le === null || le > 14)) h += `<div class="note" style="margin-bottom:12px">Back up your data: Settings → Export backup. Your data is not on your server yet.</div>`;
 
   h += `<div class="row between" style="margin-bottom:10px"><button data-act="day" data-n="-1" aria-label="Previous day">‹</button><strong>${esc(label)}</strong><button data-act="day" data-n="1" aria-label="Next day">›</button></div>`;
 
@@ -518,6 +606,16 @@ async function coachAction(act, id) {
   }
 }
 
+function syncText() {
+  const n = pending(), ago = Y.last ? Math.round((Date.now() - Y.last) / 60000) : null;
+  const when = ago === null ? 'not synced yet' : ago < 1 ? 'synced just now' : `synced ${ago} min ago`;
+  const waiting = n ? ` ${n} change${n === 1 ? '' : 's'} waiting.` : '';
+  if (Y.status === 'offline') return `Offline: ${when}.${waiting} They sync when you are back online; nothing is lost meanwhile.`;
+  if (Y.status === 'login') return `Logged out, so not syncing.${waiting} <a href="/login">Log in again</a>; your changes stay here until then.`;
+  if (Y.status === 'error') return `The server had a problem; ${when}.${waiting} It retries every minute.`;
+  return `Your log is saved on your server and shows on every device you log in on: ${when}.${waiting}`;
+}
+
 function viewSettings() {
   const s = S.settings;
   const fld = (k, label, step) => `<div><label for="s-${k}">${label}</label><input id="s-${k}" data-setting="${k}" inputmode="decimal" value="${s[k]}"></div>`;
@@ -525,11 +623,13 @@ function viewSettings() {
   <div class="card"><h2>Daily targets</h2>
     <div class="grid2">${fld('kcal', 'Calories (training day)')}${fld('rest', 'Rest-day reduction (kcal)')}${fld('p', 'Protein (g)')}${fld('c', 'Carbs (g)')}${fld('f', 'Fat (g)')}${fld('s', 'Saturated fat limit (g)')}${fld('fi', 'Fiber (g)')}${fld('w', 'Water (L)')}${fld('sw', 'Start weight (kg)')}${fld('gw', 'Goal weight (kg)')}</div>
     <div class="mute small" style="margin-top:8px">Rest days and Zone 2 days use the lower calorie target. Targets apply to all days, past and future.</div></div>
+  <div class="card"><h2>Sync</h2>
+    <div class="small" style="margin-bottom:8px">${syncText()}</div>
+    <div class="row"><button class="grow" data-act="syncnow">Sync now</button><button class="grow" data-act="redownload">Re-download from server</button></div></div>
   <div class="card"><h2>Backup</h2>
-    <div class="mute small" style="margin-bottom:8px">Your data is stored only in this browser. Export a backup every couple of weeks and before you clear browser data.${S.lastExport ? ' Last export: ' + new Date(S.lastExport).toLocaleDateString() + '.' : ''}</div>
+    <div class="mute small" style="margin-bottom:8px">Your log syncs to your server, which is backed up nightly. A file backup is still a good idea now and then.${S.lastExport ? ' Last export: ' + new Date(S.lastExport).toLocaleDateString() + '.' : ''}</div>
     <div class="row"><button class="primary grow" data-act="export">Export backup</button><button class="grow" data-act="import">Import backup</button></div>
     <input id="import-file" type="file" accept="application/json,.json" hidden></div>
-  <div class="card"><h2>Danger zone</h2><button data-act="reset" style="color:var(--bad)">Erase all data</button></div>
   <div class="card small mute"><strong>Install on your phone:</strong> iPhone Safari → Share → Add to Home Screen. Android Chrome → menu → Install app. This app estimates nutrition from the plan's menu and is not medical advice.</div>`;
 }
 
@@ -587,8 +687,11 @@ function onClick(ev) {
     render();
   }
   else if (act === 'import') $('#import-file').click();
-  else if (act === 'reset') {
-    if (confirm('Erase all logged data on this device? Export a backup first if you want to keep it.')) { S = fresh(); save(); render(); }
+  else if (act === 'syncnow') sync();
+  else if (act === 'redownload') {
+    const n = pending();
+    if (!confirm('Replace the data on this device with the copy on your server?' + (n ? ` ${n} change${n === 1 ? '' : 's'} not synced yet will be lost.` : ''))) return;
+    S = fresh(); persist(); Y = freshSync(); saveSync(); render(); sync();
   }
 }
 
@@ -612,7 +715,7 @@ function onChange(ev) {
       try {
         const o = JSON.parse(rd.result);
         if (!o || typeof o.days !== 'object') throw new Error('bad file');
-        if (!confirm('Replace the data on this device with the backup?')) return;
+        if (!confirm('Replace the data on this device with the backup? Its days also replace those on your server.')) return;
         S = {settings:{...DEFAULTS, ...(o.settings || {})}, days:o.days, lastExport:o.lastExport || null};
         save(); render();
       } catch (e) { alert('That file is not a valid backup.'); }
@@ -635,8 +738,15 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+/* sync triggers: on start, when the network comes back, when the app comes to
+   the front, every minute while open, and 1.5 s after each change (save()) */
+window.addEventListener('online', () => sync());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
+setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 60000);
+scheduleSync(300);
+
 if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-window.__tracker = {S: () => S, F, MEALS, analysis, totals, planItems, itemDone, ui}; // for tests
+window.__tracker = {S: () => S, Y: () => Y, sync, save, F, MEALS, analysis, totals, planItems, itemDone, ui}; // for tests
 })();
