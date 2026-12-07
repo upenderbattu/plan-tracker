@@ -1,7 +1,7 @@
 # Read-only identity for the sre-agent-lab triage agent (k8s-triage MCP server,
 # github.com/upenderbattu/sre-agent-lab), so it can investigate incidents here.
-# Only what its five tools need: list/get pods, events, services and
-# EndpointSlices, and read pod logs. No secrets, configmaps, workload specs,
+# Only what its six tools need: list/get pods, events, services and
+# EndpointSlices, list NetworkPolicies, and read pod logs. No secrets, configmaps, workload specs,
 # exec, watch or any write. Tokens are short-lived (ops/triage-kubeconfig.sh).
 apiVersion: v1
 kind: Namespace
@@ -28,6 +28,10 @@ rules:
     verbs: ["get"]
   - apiGroups: ["discovery.k8s.io"]
     resources: ["endpointslices"]
+    verbs: ["list"]
+  # get_network_policies: which policies select a pod (postmortem 2026-12-07-netpol).
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
     verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

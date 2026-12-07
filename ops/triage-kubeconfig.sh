@@ -8,7 +8,7 @@ set -eu
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/plan-prod.yaml}"
 out="$HOME/.kube/triage-mcp-plan-prod"
 SA="system:serviceaccount:sre:triage-mcp"
-for c in "yes list pods" "yes get pods/log" "yes list events" "no get secrets" "no delete pods" "no create pods/exec" "no list deployments.apps"; do
+for c in "yes list pods" "yes get pods/log" "yes list events" "yes list networkpolicies.networking.k8s.io" "no get networkpolicies.networking.k8s.io" "no update networkpolicies.networking.k8s.io" "no get secrets" "no delete pods" "no create pods/exec" "no list deployments.apps"; do
   set -- $c
   got=$(kubectl auth can-i "$2" "$3" --as="$SA" -n plan-tracker 2>/dev/null || true)
   [ "$got" = "$1" ] || { echo "permission check failed: $2 $3 -> $got (want $1)"; exit 1; }
