@@ -85,7 +85,22 @@ out += ["    - name: plan-tracker-symptoms", "      rules:",
         "          labels: {severity: warning}",
         "          annotations:",
         '            summary: "TLS certificate expires in under 14 days"',
-        '            description: "cert-manager renews 30 days before expiry, so renewal has been failing for over two weeks. Check: kubectl -n plan-tracker describe certificate plan-tracker-tls."']
+        '            description: "cert-manager renews 30 days before expiry, so renewal has been failing for over two weeks. Check: kubectl -n plan-tracker describe certificate plan-tracker-tls."',
+        # Drill 2 (docs/postmortems/2026-12-07-bad-image.md): a release that crashed on
+        # start was invisible to users (old pods kept serving) and the only alert was a
+        # generic TargetDown after 11 minutes. A healthy release finishes in under a minute.
+        "        - alert: PlanTrackerReleaseStuck",
+        '          expr: |',
+        '            kube_deployment_spec_replicas{namespace="plan-tracker", deployment="plan-tracker"}',
+        '              - kube_deployment_status_replicas_updated{namespace="plan-tracker", deployment="plan-tracker"} > 0',
+        '            or',
+        '            kube_deployment_spec_replicas{namespace="plan-tracker", deployment="plan-tracker"}',
+        '              - kube_deployment_status_replicas_available{namespace="plan-tracker", deployment="plan-tracker"} > 0',
+        "          for: 5m",
+        "          labels: {severity: warning}",
+        "          annotations:",
+        '            summary: "plan-tracker release stuck: pods not up to date or not available for 5 minutes"',
+        '            description: "A rollout has not finished in 5 minutes (a healthy one takes under 1). Old pods keep serving while new ones fail, so users may see nothing yet. Check: kubectl -n plan-tracker get pods; logs of the newest pod (--previous if it crash-loops); git log -- deploy/charts/plan-tracker/values-prod.yaml. Roll back: git revert the release commit."']
 p = pathlib.Path(__file__).resolve().parents[1] / "manifests" / "slo-rules.yaml"
 p.write_text("\n".join(out) + "\n")
 print("wrote", p)

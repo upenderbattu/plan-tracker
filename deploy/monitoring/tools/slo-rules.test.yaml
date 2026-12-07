@@ -100,3 +100,38 @@ tests:
       - eval_time: 60m
         alertname: PlanTrackerLatencyBudgetBurnFast
         exp_alerts: []
+
+  # Drill 2: a release whose new pod crash-loops; the old pods keep serving.
+  - interval: 30s
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="plan-tracker", deployment="plan-tracker"}'
+        values: '2x40'
+      - series: 'kube_deployment_status_replicas_updated{namespace="plan-tracker", deployment="plan-tracker"}'
+        values: '2x3 1x36'
+      - series: 'kube_deployment_status_replicas_available{namespace="plan-tracker", deployment="plan-tracker"}'
+        values: '2x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PlanTrackerReleaseStuck
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: PlanTrackerReleaseStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: plan-tracker, deployment: plan-tracker}
+            exp_annotations:
+              summary: "plan-tracker release stuck: pods not up to date or not available for 5 minutes"
+              description: "A rollout has not finished in 5 minutes (a healthy one takes under 1). Old pods keep serving while new ones fail, so users may see nothing yet. Check: kubectl -n plan-tracker get pods; logs of the newest pod (--previous if it crash-loops); git log -- deploy/charts/plan-tracker/values-prod.yaml. Roll back: git revert the release commit."
+
+  # A healthy release: one pod behind for a minute, then done. No alert.
+  - interval: 30s
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="plan-tracker", deployment="plan-tracker"}'
+        values: '2x40'
+      - series: 'kube_deployment_status_replicas_updated{namespace="plan-tracker", deployment="plan-tracker"}'
+        values: '2x3 1 1 2x34'
+      - series: 'kube_deployment_status_replicas_available{namespace="plan-tracker", deployment="plan-tracker"}'
+        values: '2x40'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: PlanTrackerReleaseStuck
+        exp_alerts: []
