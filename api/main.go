@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/crypto/bcrypt"
@@ -92,19 +93,6 @@ func run(log *slog.Logger) error {
 	defer pool.Close()
 	store := &Store{db: pool}
 
-	// The database may come up after the app (compose, Kubernetes): retry for a while.
-	for attempt := 1; ; attempt++ {
-		err = store.Migrate(ctx)
-		if err == nil {
-			break
-		}
-		if attempt == 30 || ctx.Err() != nil {
-			return fmt.Errorf("migrations: %w", err)
-		}
-		log.Warn("database not ready, retrying", "attempt", attempt, "err", err)
-		time.Sleep(2 * time.Second)
-	}
-
 	app := &App{
 		store:        store,
 		coachHash:    []byte(hash),
@@ -119,6 +107,11 @@ func run(log *slog.Logger) error {
 		mcpTokenHash: mcpHash,
 		mcpLimiter:   newLimiter(120, time.Minute),
 	}
+	// Serve at once, not ready until the schema is migrated. /healthz answers
+	// meanwhile, so Kubernetes never restarts a pod for a database it can't reach:
+	// when the database comes back, the pod is ready within seconds, not after
+	// crash back-off (drill 3, docs/postmortems/2026-12-07-netpol.md).
+	app.starting.Store(true)
 
 	srv := &http.Server{
 		Addr:              ":" + env("PORT", "8080"),
@@ -131,9 +124,19 @@ func run(log *slog.Logger) error {
 	// Metrics on their own port, so they are never exposed through the public ingress.
 	metrics := &http.Server{Addr: ":" + env("METRICS_PORT", "9090"), Handler: promhttp.Handler(), ReadHeaderTimeout: 5 * time.Second}
 
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	go func() { errc <- srv.ListenAndServe() }()
 	go func() { errc <- metrics.ListenAndServe() }()
+	go func() {
+		if err := migrateWithRetry(ctx, store, log); err != nil {
+			if ctx.Err() == nil {
+				errc <- fmt.Errorf("migrations: %w", err)
+			}
+			return
+		}
+		app.starting.Store(false)
+		log.Info("database migrated, ready")
+	}()
 	log.Info("listening", "addr", srv.Addr, "metrics", metrics.Addr, "tz", tz.String(), "mcp", len(mcpHash) > 0)
 
 	select {
@@ -147,4 +150,41 @@ func run(log *slog.Logger) error {
 	defer cancel()
 	metrics.Shutdown(shutdownCtx) //nolint:errcheck
 	return srv.Shutdown(shutdownCtx)
+}
+
+// migrateWithRetry runs the migrations, retrying for as long as the database
+// can't be reached (backoff 1 s doubling to 10 s). An SQL error in a migration is
+// returned: retrying can't fix it, and the crash makes a bad release visible.
+func migrateWithRetry(ctx context.Context, store *Store, log *slog.Logger) error {
+	wait := time.Second
+	for attempt := 1; ; attempt++ {
+		err := store.Migrate(ctx)
+		if err == nil || !transientDBError(err) || ctx.Err() != nil {
+			return err
+		}
+		log.Warn("database not reachable, retrying", "attempt", attempt, "in", wait.String(), "err", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, 10*time.Second)
+	}
+}
+
+// transientDBError reports whether err means "can't reach the database yet"
+// (network errors, Postgres starting up or out of connections) rather than a
+// problem in the SQL itself.
+func transientDBError(err error) bool {
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) {
+		return true // dial, TLS, DNS, timeouts: no answer from Postgres
+	}
+	switch pg.Code[:2] {
+	case "08", // connection exception
+		"53", // insufficient resources, e.g. too many connections
+		"57": // operator intervention, e.g. 57P03 the database is starting up
+		return true
+	}
+	return false
 }

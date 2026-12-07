@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -23,9 +24,10 @@ type App struct {
 	limiter      *limiter
 	log          *slog.Logger
 	now          func() time.Time
-	plan         *Plan    // site/plan.json, for the Claude connector
-	mcpTokenHash []byte   // SHA-256 of the connector's bearer token; nil = /mcp off
-	mcpLimiter   *limiter // all /mcp requests, after the token check
+	plan         *Plan       // site/plan.json, for the Claude connector
+	mcpTokenHash []byte      // SHA-256 of the connector's bearer token; nil = /mcp off
+	mcpLimiter   *limiter    // all /mcp requests, after the token check
+	starting     atomic.Bool // true until the startup migrations have run
 }
 
 const dateLayout = "2006-01-02"
@@ -73,6 +75,10 @@ func (a *App) routes() http.Handler {
 }
 
 func (a *App) readyz(w http.ResponseWriter, r *http.Request) {
+	if a.starting.Load() {
+		writeError(w, http.StatusServiceUnavailable, "starting: database not migrated yet")
+		return
+	}
 	if err := a.store.Ping(r.Context()); err != nil {
 		a.log.Warn("readiness check failed", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "database unavailable")
