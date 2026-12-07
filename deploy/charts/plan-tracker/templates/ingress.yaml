@@ -5,7 +5,8 @@ metadata:
   annotations:
     cert-manager.io/cluster-issuer: {{ .Values.clusterIssuer }}
     # HTTP only redirects to HTTPS (Let's Encrypt's challenge still works).
-    traefik.ingress.kubernetes.io/router.middlewares: {{ .Release.Namespace }}-redirect-https@kubernetescrd
+    # retry: a request to a pod that just crashed is sent to the other pod.
+    traefik.ingress.kubernetes.io/router.middlewares: {{ .Release.Namespace }}-redirect-https@kubernetescrd,{{ .Release.Namespace }}-retry@kubernetescrd
 spec:
   ingressClassName: traefik
   tls:
@@ -28,3 +29,19 @@ spec:
   redirectScheme:
     scheme: https
     permanent: true
+---
+# Drill 1 (2026-12-07, docs/postmortems/2026-12-07-pod-crash.md): when the app
+# process crashed, Traefik sent requests to the dead pod for 1-2 s until it left
+# the endpoints: 12 of 951 requests got 502. Traefik retries only when the
+# backend gave no response at all (connection refused or reset), never after an
+# answer, so a write is repeated only if it never reached the app or died with
+# it. Every write here is idempotent (sync is last-write-wins, PUT workouts,
+# set_meal), so a retry is safe.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: retry
+spec:
+  retry:
+    attempts: 3
+    initialInterval: 50ms

@@ -29,6 +29,11 @@ git fetch -q origin main
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || die "HEAD is not origin/main; pull or push first"
 SHA=$(git rev-parse HEAD)
 for t in docker go trivy; do command -v $t >/dev/null || die "$t not installed"; done
+# Only when CI can't: if API CI already ran (or is running) for this commit, it
+# releases it too, and a second build of the same commit gets a different
+# digest under the same tag (seen 2026-12-07: two rollouts per commit).
+ci=$(gh run list --workflow api.yml --commit "$SHA" --json status,conclusion -q '[.[] | select(.conclusion != "startup_failure" and .conclusion != "cancelled")] | length' 2>/dev/null || echo "?")
+[ "$ci" = 0 ] || [ "${FORCE_LOCAL:-}" = 1 ] || die "API CI has a run for $SHA ($ci): let CI release it (FORCE_LOCAL=1 to override)"
 
 # --- 1. tests ---
 say "1/4 tests (gofmt, vet, race, real Postgres)"
