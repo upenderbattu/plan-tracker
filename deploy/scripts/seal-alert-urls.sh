@@ -8,6 +8,11 @@ set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 out="$root/deploy/monitoring/secrets/alert-urls.sealedsecret.yaml"
 topic="${NTFY_TOPIC:-plan-alerts-$(openssl rand -hex 12)}"
+# Anyone who guesses the topic can read the alerts: insist on a long random one.
+if [ "${#topic}" -lt 30 ] || [ "$topic" = plan-alerts-1a2b3c ]; then
+  echo "Topic '$topic' is too short to be private. Run without NTFY_TOPIC to get a random one." >&2
+  exit 1
+fi
 
 echo "1. Your ntfy topic:  $topic"
 echo "   In the ntfy phone app: + (Subscribe to topic) -> enter it exactly, server ntfy.sh."
