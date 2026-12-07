@@ -1,0 +1,38 @@
+# Read-only identity for the sre-agent-lab triage agent (k8s-triage MCP server,
+# github.com/upenderbattu/sre-agent-lab), so it can investigate incidents here.
+# Only what its five tools need: list/get pods, events, services and
+# EndpointSlices, and read pod logs. No secrets, configmaps, workload specs,
+# exec, watch or any write. Tokens are short-lived (ops/triage-kubeconfig.sh).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sre
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: triage-mcp
+  namespace: sre
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sre-triage-readonly
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "events", "services"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: triage-mcp-sre-triage-readonly
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: sre-triage-readonly}
+subjects: [{kind: ServiceAccount, name: triage-mcp, namespace: sre}]
