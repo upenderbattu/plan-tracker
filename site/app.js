@@ -273,6 +273,22 @@ function togglePlanItem(itemId) {
   });
 }
 
+// "Ask Claude": opens Claude (app or claude.ai) with the question typed in. The
+// chat runs in your own Claude plan and changes the plan through the Plan
+// Tracker connector (api/mcp.go); the change shows here after the next sync.
+// Only the date and the question go in the link, never logged data.
+function askClaude(d) {
+  const day = parse(d).toLocaleDateString('en-US', {weekday:'long', month:'short', day:'numeric'}) + ` (${d})`;
+  const asks = [
+    ['Veg day', `Using Plan Tracker: no non-veg on ${day}. Change the meals on my plan that have meat, fish or eggs, and keep protein close to my target.`],
+    ['Swap a meal', `Using Plan Tracker: show my plan for ${day} and suggest a swap for one meal. Ask me which meal before changing anything.`],
+    ['How am I doing?', `Using Plan Tracker: compare what I logged on ${day} with my plan and targets. What should I eat for the rest of the day?`],
+  ];
+  return `<div class="card"><div class="mute small">Ask Claude (opens Claude with the Plan Tracker connector)</div><div class="chips">` +
+    asks.map(([label, q]) => `<a class="chip" href="https://claude.ai/new?q=${encodeURIComponent(q)}" target="_blank" rel="noopener">${esc(label)}</a>`).join('') +
+    `</div></div>`;
+}
+
 function viewPlan() {
   const d = ui.date, day = getDay(d), w = WEEK[parse(d).getDay()];
   const isToday = d === today();
@@ -286,6 +302,7 @@ function viewPlan() {
   let h = `<div class="row between" style="margin-bottom:10px"><button data-act="day" data-n="-1" aria-label="Previous day">‹</button><strong>${esc(label)}</strong><button data-act="day" data-n="1" aria-label="Next day">›</button></div>`;
   h += `<div class="card"><div class="row between"><div><div class="mute small">${esc(w.train)}${w.rest ? ' · rest-day calories' : ''}</div><strong>${doneN} of ${trackable.length} done</strong></div><div style="text-align:right"><strong>${fmt(t.k)} / ${fmt(kt)} kcal</strong><div class="mute small">${fmt(t.p)} / ${fmt(S.settings.p)} g protein</div></div></div>`;
   h += `<div class="bar" style="margin-top:10px"><i style="width:${Math.round(doneN / trackable.length * 100)}%"></i></div></div>`;
+  h += askClaude(d);
   h += `<div class="card plan">`;
   for (const x of items) {
     const done = itemDone(day, x), isNext = next && next.id === x.id;

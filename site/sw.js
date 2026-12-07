@@ -1,5 +1,5 @@
 // Offline cache. Bump CACHE when you change index.html, app.js or plan.json so phones pick up the new version.
-const CACHE = 'plan-tracker-v8';
+const CACHE = 'plan-tracker-v9';
 const FILES = ['./', 'index.html', 'app.js', 'plan.json', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
