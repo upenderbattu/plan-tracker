@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -107,17 +108,28 @@ func setup(t *testing.T) *testEnv {
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `TRUNCATE workouts, share_links, sessions, diet_days, diet_settings`); err != nil {
+	if _, err := pool.Exec(ctx, `TRUNCATE workouts, share_links, sessions, diet_days, diet_settings, plan_changes`); err != nil {
 		t.Fatal(err)
 	}
 	hash, _ := bcrypt.GenerateFromPassword([]byte(testPassword), bcrypt.MinCost)
 	tz, _ := time.LoadLocation("America/New_York")
 	dir := t.TempDir()
 	os.WriteFile(dir+"/w.html", []byte("trainee page"), 0o644) //nolint:errcheck
+	planJSON, err := os.ReadFile("../site/plan.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(dir+"/plan.json", planJSON, 0o644) //nolint:errcheck
+	plan, err := loadPlan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenHash := sha256.Sum256([]byte(testMCPToken))
 	app := &App{
 		store: store, coachHash: hash, tz: tz, staticDir: dir,
 		limiter: newLimiter(5, time.Minute),
-		log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		plan:    plan, mcpTokenHash: tokenHash[:], mcpLimiter: newLimiter(120, time.Minute),
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		// 03:30 UTC on Dec 4 is still Dec 3 in New York.
 		now: func() time.Time { return time.Date(2026, 12, 4, 3, 30, 0, 0, time.UTC) },
 	}

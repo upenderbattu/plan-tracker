@@ -12,7 +12,7 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 | 4. Observability and SLOs | Done 2026-12-07: Prometheus, Grafana SLO dashboard, Loki, availability and latency SLOs with tested burn-rate alerts to ntfy, Healthchecks.io dead man's switch; app-down drill paged in ~3.5 min |
 | 5. Diet sync through the API | Done 2026-12-07: offline-first sync through POST /api/sync, last write wins per day; phone and Mac confirmed |
 | 6. Chaos, incidents, postmortems | After 5 |
-| 7. AI coach assistant (Claude API) | After 4; can move earlier |
+| 7. AI: Claude connector for the diet plan; coach assistant (Claude API) | 7a (Claude connector) built 2026-12-07; 7b (workout drafts) not started |
 | Ops agent skills | Built inside steps 3c, 3e, 4 and 6 (see below) |
 
 ## Decisions you need to make before step 3
@@ -155,7 +155,18 @@ Known limits, worth saying in interviews: conflicts are per day, so two devices 
 - **Done when:** three postmortems written; each led to a fix, an alert or a runbook.
 - **Interview topics:** this becomes your "tell me about an incident" answer, with real numbers.
 
-## Step 7: AI coach assistant (about 2 sessions)
+## Step 7a: Claude connector for the diet plan
+
+**Built 2026-12-07.** You use the same Claude chat as always (web or phone) with a custom connector, "Plan Tracker", pointing at `https://plan.upenderbattu.com/mcp`. Ask "what's on my plan today?" or "no non-veg today, change lunch and dinner" and Claude reads your plan and changes the meals; the Plan tab shows the change ("Lunch (changed)", tagged "by Claude") after the next sync, with "Back to plan" to undo it. No Anthropic API key and no per-token cost: the model runs in your Claude subscription, the server only offers tools.
+
+- **Server:** a remote MCP server inside the Go API (api/mcp.go, official MCP Go SDK, stateless streamable HTTP). Tools: `get_day_plan`, `get_day_log`, `get_targets`, `list_foods` (read-only), `set_meal`, `reset_meal`. The plan is read from site/plan.json, the same file the app uses, and api/plan.go mirrors the app's `planItems()` (rest-day cut, protein rotation), so both show the same day.
+- **Data:** plan changes have their own table and sync stream (`plan_changes`, migration 003, `changes` in `POST /api/sync`), one row per day and meal, last write wins. They never touch the day log, so Claude's change can't overwrite meals you logged on a phone that was offline. Server writes are always the newest (at least 1 ms after the stored row).
+- **Guardrails:** bearer token checked against a sealed SHA-256 (the token is shown once by deploy/scripts/seal-mcp-token.sh, never stored); no secret = `/mcp` returns 404. Bad tokens share the login limiter (5 a minute per IP); 120 requests a minute overall. Claude can't log food as eaten, change supplements or settings, or touch any day outside yesterday to a week ahead; at most 12 items, foods by id from the food table (macros computed by the server) or custom items with bounded estimated macros, marked "(estimate)". Every call is logged (tool and arguments) and counted in `plantracker_mcp_tool_calls_total{tool,result}`.
+- **Tested:** Go tests for auth, rate limit, every tool, guardrails and sync isolation; locally end to end (MCP handshake with curl, change shown on the Plan tab, ticked lunch logged the changed foods, "Back to plan" synced back).
+- **Known limits:** Claude sees your diet log when you ask it to (it's your own Claude account, but it is health data leaving the server); a lost token means re-running the seal script and re-adding the connector (claude.ai can't edit a connector's auth).
+- **Interview topics:** MCP as an integration surface, tool design for LLMs (small typed tools, server-side validation, error messages the model can act on), least privilege for an AI writer, separating AI-written data from user data.
+
+## Step 7b: AI coach assistant (about 2 sessions)
 
 Goal: AI helps you coach, and you stay the one who publishes. Nothing the model writes reaches a trainee until you have read and saved it.
 

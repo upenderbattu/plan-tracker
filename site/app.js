@@ -1,83 +1,14 @@
-(() => {
+(async () => {
 'use strict';
 
 /* ---------- constants ---------- */
 const KEY = 'plan_tracker_v1';
-const F = {
-  whey:{n:'Whey isolate, 20 g',k:80,p:16,c:1,f:.5,s:.3,fi:0},
-  collagen:{n:'Collagen peptides, 10 g',k:40,p:9,c:0,f:0,s:0,fi:0},
-  banana:{n:'Banana, 100 g',k:90,p:1,c:23,f:.3,s:.1,fi:2.6},
-  oats:{n:'Rolled oats, 50 g dry',k:190,p:6.5,c:33,f:3.5,s:.6,fi:5},
-  chia:{n:'Chia, 10 g',k:49,p:1.7,c:4,f:3,s:.3,fi:3.4},
-  flax:{n:'Ground flax, 10 g',k:53,p:2,c:3,f:4,s:.4,fi:2.7},
-  hemp:{n:'Hemp hearts, 10 g',k:57,p:3,c:1,f:5,s:.5,fi:.4},
-  cottage:{n:'1% cottage cheese, 100 g',k:72,p:12,c:3,f:1,s:.6,fi:0},
-  soy150:{n:'Unsweetened soy milk, 150 ml',k:50,p:5,c:1.5,f:2.5,s:.4,fi:.5},
-  blueb:{n:'Blueberries, 80 g',k:46,p:.6,c:11.5,f:.3,s:0,fi:1.9},
-  walnut:{n:'Walnuts, 15 g',k:98,p:2.3,c:2,f:9.8,s:.9,fi:1},
-  psy:{n:'Psyllium husk, 5 g',k:15,p:0,c:3,f:0,s:0,fi:4},
-  rice:{n:'Rice + quinoa, cooked, 150 g',k:188,p:5,c:36,f:1.8,s:.4,fi:2.5},
-  rice100:{n:'Rice + quinoa, cooked, 100 g (rest day)',k:125,p:3.3,c:24,f:1.2,s:.3,fi:1.7},
-  lentil:{n:'Lentils / dal, cooked, 100 g',k:116,p:9,c:20,f:.4,s:.1,fi:8},
-  veg250:{n:'Vegetables, 250 g',k:80,p:4,c:15,f:.5,s:.1,fi:6},
-  oil14:{n:'Olive oil, 1 tbsp',k:120,p:0,c:0,f:14,s:1.9,fi:0},
-  oil10:{n:'Olive oil, 2 tsp',k:90,p:0,c:0,f:10,s:1.4,fi:0},
-  fish120:{n:'Fish (salmon/steelhead), 120 g raw',k:185,p:26,c:0,f:7,s:1.5,fi:0},
-  fish100:{n:'Fish (salmon/steelhead), 100 g raw',k:155,p:22,c:0,f:6,s:1.2,fi:0},
-  tofu200:{n:'Tofu, 200 g',k:170,p:20,c:4,f:9,s:1.3,fi:2},
-  tofu150:{n:'Tofu, 150 g',k:128,p:15,c:3,f:7,s:1,fi:1.5},
-  tempeh120:{n:'Tempeh, 120 g',k:230,p:24,c:10,f:13,s:2.6,fi:0},
-  egg:{n:'1 whole egg + 3 whites',k:123,p:17,c:1,f:5,s:1.6,fi:0},
-  sardine:{n:'Sardines, 1 can (90 g)',k:190,p:22,c:0,f:11,s:2.7,fi:0},
-  tilapia:{n:'Tilapia, 150 g raw',k:145,p:30,c:0,f:3,s:1,fi:0},
-  sweetpot:{n:'Sweet potato, 120 g',k:105,p:2,c:24,f:0,s:0,fi:3.5},
-  avocado:{n:'Avocado, 50 g',k:80,p:1,c:4,f:7,s:1,fi:3.4},
-  golden:{n:'Golden milk (soy, 200 ml)',k:75,p:6,c:3,f:3.5,s:.5,fi:.4}
-};
-const MEALS = [
-  {id:'pre', name:'Pre-workout', base:['whey','collagen','banana']},
-  {id:'bf', name:'Breakfast', base:['oats','chia','flax','hemp','cottage','soy150','blueb','walnut']},
-  {id:'lunch', name:'Lunch', base:['rice','lentil','veg250','oil14'], choices:['fish120','tofu200','tempeh120']},
-  {id:'dinner', name:'Dinner', base:['sweetpot','veg250','oil10','avocado'], choices:['fish100','tofu150','egg','sardine','tilapia']},
-  {id:'night', name:'Golden milk', base:['golden']}
-];
-const SUPPS = [
-  {id:'haleem', l:'Haleem seeds water (on waking)'},
-  {id:'d3k2', l:'D3 + K2 (9:00 with breakfast)'},
-  {id:'vitc', l:'Vitamin C (9:00)'},
-  {id:'ster1', l:'Plant sterols 1 g (9:00)'},
-  {id:'psy1', l:'Psyllium 5 g in 300 ml water (11:00)', food:'psy'},
-  {id:'psy2', l:'Psyllium 5 g in 300 ml water (16:30)', food:'psy'},
-  {id:'ster2', l:'Plant sterols 1 g (dinner)'},
-  {id:'zmo', l:'ZMO (21:00)'},
-  {id:'mg', l:'Magnesium bisglycinate (21:00)'},
-  {id:'ash', l:'Ashwagandha tablet (21:00)'}
-];
-const TRAIN = ['Rest','CrossFit','Zone 2','4 x 4 intervals'];
-const LIGHT_DAYS = ['Rest','Zone 2'];
-const DEFAULTS = {kcal:2100, p:135, c:205, f:80, s:15, fi:45, w:3.0, rest:150, sw:74, gw:70};
-
-/* ---------- daily plan (from "Strict Health & Performance Plan, Dec 2026") ---------- */
-// Weekly schedule, indexed by getDay() (0 = Sunday). Times are 'H:MM'.
-const WEEK = [
-  {wake:'6:30', train:'Zone 2', trainAt:'8:00', rest:true, trainNote:'45-50 min bike, rower, incline walk or easy run at 120-140 bpm'},
-  {wake:'5:45', sham:'5:55', shake:'6:30', train:'CrossFit', trainAt:'7:00'},
-  {wake:'5:00', shake:'5:25', train:'CrossFit', trainAt:'6:00', sham:'7:45'},
-  {wake:'5:45', sham:'5:55', shake:'6:30', train:'Zone 2', trainAt:'7:00', rest:true, trainNote:'45-50 min bike, rower, incline walk or easy run at 120-140 bpm'},
-  {wake:'5:00', shake:'5:25', train:'CrossFit', trainAt:'6:00', sham:'7:45'},
-  {wake:'5:45', sham:'5:55', shake:'6:30', train:'CrossFit', trainAt:'7:00'},
-  {wake:'6:00', sham:'6:15', shake:'7:30', train:'4 x 4 intervals', trainAt:'8:00', trainNote:'10 min warm-up, 4 x 4 min hard (165-175 bpm) with 3 min easy, 5 min cool-down'}
-];
-// Protein rotation: [lunch food, lunch label, dinner food, dinner label], indexed by getDay().
-const ROTATION = [
-  ['fish120', 'Wild salmon 120 g', 'tilapia', 'Tilapia 150 g (or tofu 150 g)'],
-  ['fish120', 'Wild salmon 120 g', 'fish100', 'Steelhead trout 100 g'],
-  ['tofu200', 'Tofu 200 g', 'egg', '1 whole egg + 3 whites, scrambled'],
-  ['fish120', 'Steelhead trout 120 g', 'sardine', 'Sardines, 1 can (90 g)'],
-  ['tempeh120', 'Tempeh 120 g', 'egg', '1 whole egg + 3 whites, scrambled'],
-  ['fish120', 'Wild salmon 120 g', 'tofu150', 'Tofu 150 g'],
-  ['tofu200', 'Tofu 200 g (or tempeh)', 'fish100', 'Wild salmon 100 g']
-];
+// The plan itself (food table, meals, supplements, weekly schedule, protein
+// rotation, default targets) lives in plan.json, shared with the server's Claude
+// connector (api/plan.go). sw.js caches it, so the app still starts offline.
+const PLAN = await (await fetch('plan.json')).json();
+const F = PLAN.foods, MEALS = PLAN.meals, SUPPS = PLAN.supplements, TRAIN = PLAN.training,
+  LIGHT_DAYS = PLAN.lightDays, DEFAULTS = PLAN.defaults, WEEK = PLAN.week, ROTATION = PLAN.rotation;
 
 /* ---------- small helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -95,13 +26,13 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 
 /* ---------- storage ---------- */
 let storageOK = true;
-function fresh() { return {settings:{...DEFAULTS}, days:{}, lastExport:null}; }
+function fresh() { return {settings:{...DEFAULTS}, days:{}, plan:{}, lastExport:null}; }
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const o = JSON.parse(raw);
-      return {settings:{...DEFAULTS, ...(o.settings || {})}, days:o.days || {}, lastExport:o.lastExport || null};
+      return {settings:{...DEFAULTS, ...(o.settings || {})}, days:o.days || {}, plan:o.plan || {}, lastExport:o.lastExport || null};
     }
   } catch (e) { storageOK = false; }
   return fresh();
@@ -124,11 +55,11 @@ function hash(str) {
   return (h >>> 0).toString(36) + '.' + str.length.toString(36);
 }
 const hashOf = v => hash(JSON.stringify(v));
-function freshSync() { return {cursor:0, dirty:{}, hashes:{}, sdirty:0, shash:hashOf(S.settings), last:0, status:'idle'}; }
+function freshSync() { return {cursor:0, dirty:{}, hashes:{}, pdirty:{}, phashes:{}, sdirty:0, shash:hashOf(S.settings), last:0, status:'idle'}; }
 function loadSync() {
   try {
     const o = JSON.parse(localStorage.getItem(SYNC_KEY));
-    if (o && typeof o.cursor === 'number' && o.dirty && o.hashes) return o;
+    if (o && typeof o.cursor === 'number' && o.dirty && o.hashes) { o.pdirty = o.pdirty || {}; o.phashes = o.phashes || {}; return o; }
   } catch (e) { /* fall through */ }
   const o = freshSync(); // first run on this device: everything here goes up, marked old
   for (const d in S.days) { o.dirty[d] = OLD; o.hashes[d] = hashOf(S.days[d]); }
@@ -143,11 +74,20 @@ function markDirty() {
     const h = hashOf(S.days[d]);
     if (Y.hashes[d] !== h) { Y.hashes[d] = h; Y.dirty[d] = now; }
   }
+  for (const d in S.plan) for (const m in S.plan[d]) {
+    const k = d + '|' + m, h = hashOf(S.plan[d][m]);
+    if (Y.phashes[k] !== h) { Y.phashes[k] = h; Y.pdirty[k] = now; }
+  }
   const sh = hashOf(S.settings);
   if (Y.shash !== sh) { Y.shash = sh; Y.sdirty = now; }
   saveSync(); scheduleSync(1500);
 }
-const pending = () => Object.keys(Y.dirty).length + (Y.sdirty ? 1 : 0);
+const pending = () => Object.keys(Y.dirty).length + Object.keys(Y.pdirty).length + (Y.sdirty ? 1 : 0);
+// Plan changes ("no fish today: tofu at lunch"), made by the Claude connector
+// (api/mcp.go) or here ("Back to plan" writes {}). Their own rows, apart from
+// the day log, so a plan change never overwrites meals logged on another device.
+const planChange = (d, m) => S.plan[d] && S.plan[d][m];
+const changedMeal = (d, m) => { const c = planChange(d, m); return c && c.items && c.items.length ? c : null; };
 
 let syncing = false, syncAgain = false, syncTimer = null;
 function scheduleSync(ms) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, ms); }
@@ -161,10 +101,14 @@ async function sync() {
       const dates = Object.keys(Y.dirty).filter(d => S.days[d]).slice(0, 200);
       for (const d of Object.keys(Y.dirty)) if (!S.days[d]) delete Y.dirty[d];
       const sent = {}; for (const d of dates) sent[d] = Y.dirty[d];
+      const keys = Object.keys(Y.pdirty).filter(k => planChange(...k.split('|'))).slice(0, 100);
+      for (const k of Object.keys(Y.pdirty)) if (!planChange(...k.split('|'))) delete Y.pdirty[k];
+      const psent = {}; for (const k of keys) psent[k] = Y.pdirty[k];
       const ssent = Y.sdirty;
       const body = {
         cursor: Y.cursor,
         days: dates.map(d => ({date:d, data:S.days[d], updatedAt:new Date(sent[d]).toISOString()})),
+        changes: keys.map(k => { const [d, m] = k.split('|'); return {date:d, meal:m, data:S.plan[d][m], updatedAt:new Date(psent[k]).toISOString()}; }),
         settings: ssent ? {data:S.settings, updatedAt:new Date(ssent).toISOString()} : null,
       };
       const r = await api('POST', '/api/sync', body);
@@ -178,6 +122,13 @@ async function sync() {
         if (Y.hashes[d.date] !== h) { S.days[d.date] = d.data; Y.hashes[d.date] = h; changed = true; }
         delete Y.dirty[d.date];
       }
+      for (const c of r.data.changes || []) {
+        const k = c.date + '|' + c.meal, mine = Y.pdirty[k];
+        if (mine && mine !== psent[k] && mine > Date.parse(c.updatedAt)) continue;
+        const h = hashOf(c.data);
+        if (Y.phashes[k] !== h) { (S.plan[c.date] = S.plan[c.date] || {})[c.meal] = c.data; Y.phashes[k] = h; changed = true; }
+        delete Y.pdirty[k];
+      }
       const st = r.data.settings;
       if (st && !(Y.sdirty && Y.sdirty !== ssent && Y.sdirty > Date.parse(st.updatedAt))) {
         const h = hashOf({...DEFAULTS, ...st.data});
@@ -187,7 +138,8 @@ async function sync() {
       Y.cursor = r.data.cursor; Y.last = Date.now(); Y.status = 'ok';
       if (changed) persist();
       saveSync();
-      if (!r.data.more && !Object.keys(Y.dirty).some(d => S.days[d] && !(d in sent))) break;
+      if (!r.data.more && !Object.keys(Y.dirty).some(d => S.days[d] && !(d in sent)) &&
+        !Object.keys(Y.pdirty).some(k => !(k in psent))) break;
     }
   } catch (e) {
     Y.status = 'offline'; // fetch failed: no network or server unreachable; the changes wait here
@@ -267,6 +219,15 @@ function planItems(d) {
   it.push({id:'night', t:'21:00', title:'Golden milk + night supplements', detail:'Soy milk 200 ml with turmeric, black pepper, cinnamon. ZMO, magnesium bisglycinate, ashwagandha.', meal:'night', supps:['zmo', 'mg', 'ash']});
   it.push({id:'pm', t:'21:15', title:'Floss, brush, scrape; skin routine', detail:'Retinoid on dry skin, then moisturizer. Minoxidil on the scalp.', info:true});
   it.push({id:'sleep', t:'21:30', title:'Lights out', detail:'Screens off at 8:45 pm.', info:true});
+  if (!w.shake && changedMeal(d, 'pre')) it.push({id:'shake', t:w.trainAt, title:'Pre-workout', detail:'', meal:'pre'});
+  for (const x of it) {
+    const c = x.meal && changedMeal(d, x.meal);
+    if (!c) continue;
+    x.changed = c; x.choice = null;
+    x.title = mealName(x.meal) + ' (changed)';
+    x.detail = c.items.map(i => i.name + (i.est ? ' (estimate)' : '')).join(', ') + '.' +
+      (c.note ? ' ' + c.note + '.' : '') + (x.supps ? ' Supplements as usual.' : '');
+  }
   return it.sort((a, b) => mins(a.t) - mins(b.t));
 }
 
@@ -301,7 +262,9 @@ function togglePlanItem(itemId) {
       const name = mealName(x.meal);
       if (done) d.entries = d.entries.filter(e => e.meal !== name);
       else if (!d.entries.some(e => e.meal === name)) {
-        for (const id of mealFoods(MEALS.find(m => m.id === x.meal), ui.date, x.choice, true)) {
+        if (x.changed) for (const i of x.changed.items)
+          d.entries.push({id:uid(), meal:name, name:i.name + (i.est ? ' (estimate)' : ''), k:+i.k || 0, p:+i.p || 0, c:+i.c || 0, f:+i.f || 0, s:+i.s || 0, fi:+i.fi || 0, src:null});
+        else for (const id of mealFoods(MEALS.find(m => m.id === x.meal), ui.date, x.choice, true)) {
           const f = F[id];
           d.entries.push({id:uid(), meal:name, name:f.n, k:f.k, p:f.p, c:f.c, f:f.f, s:f.s, fi:f.fi, src:null});
         }
@@ -329,13 +292,14 @@ function viewPlan() {
     const late = isToday && !x.info && !done && !isNext && mins(x.t) < nowM - 90;
     h += `<div class="pi${done ? ' done' : ''}${isNext ? ' next' : ''}${x.info ? ' info' : ''}">
       <div class="pt">${clock(x.t)}</div>
-      <div class="grow"><div class="ptitle">${esc(x.title)}${isNext ? ' <span class="tag">Next</span>' : ''}${late ? ' <span class="tag late">Missed?</span>' : ''}</div>
+      <div class="grow"><div class="ptitle">${esc(x.title)}${x.changed && x.changed.by === 'claude' ? ' <span class="tag">by Claude</span>' : ''}${isNext ? ' <span class="tag">Next</span>' : ''}${late ? ' <span class="tag late">Missed?</span>' : ''}</div>
       <div class="small mute">${esc(x.detail)}</div>`;
     if (x.weight) h += `<div class="row" style="margin-top:6px"><input id="f-weight" data-field="weight" inputmode="decimal" placeholder="Weight kg" value="${esc(day.weight)}" style="max-width:130px"></div>`;
     if (x.choice && ui.pick === 'plan-' + x.meal) {
       const m = MEALS.find(q => q.id === x.meal);
       h += `<div class="chips">` + m.choices.map(c => `<button class="chip" data-act="addmeal" data-id="${m.id}" data-choice="${c}" data-plan="1">${esc(F[c].n)}</button>`).join('') + `<button class="chip" data-act="pick" data-id="">Cancel</button></div>`;
     } else if (x.choice && !done) h += `<button class="x small" style="font-size:13px;padding:4px 0" data-act="pick" data-id="plan-${x.meal}">Swap protein</button>`;
+    else if (x.changed && !done) h += `<button class="x small" style="font-size:13px;padding:4px 0" data-act="unplan" data-id="${x.meal}">Back to plan</button>`;
     h += `</div>`;
     if (!x.info) h += `<button class="tick${done ? ' on' : ''}" data-act="plog" data-id="${x.id}" aria-label="${done ? 'Undo ' : 'Log '}${esc(x.title)}">${done ? '✓' : ''}</button>`;
     h += `</div>`;
@@ -668,6 +632,7 @@ function onClick(ev) {
     ui.pick = null; addFoods(ids, m.name); render();
   }
   else if (act === 'plog') { togglePlanItem(id); render(); }
+  else if (act === 'unplan') { (S.plan[ui.date] = S.plan[ui.date] || {})[id] = {}; save(); render(); }
   else if (act === 'del') { edit(ui.date, d => { d.entries = d.entries.filter(e => e.id !== id); }); render(); }
   else if (act === 'quick') {
     const g = k => num(document.getElementById('qa-' + k).value) || 0;
@@ -716,7 +681,7 @@ function onChange(ev) {
         const o = JSON.parse(rd.result);
         if (!o || typeof o.days !== 'object') throw new Error('bad file');
         if (!confirm('Replace the data on this device with the backup? Its days also replace those on your server.')) return;
-        S = {settings:{...DEFAULTS, ...(o.settings || {})}, days:o.days, lastExport:o.lastExport || null};
+        S = {settings:{...DEFAULTS, ...(o.settings || {})}, days:o.days, plan:o.plan || {}, lastExport:o.lastExport || null};
         save(); render();
       } catch (e) { alert('That file is not a valid backup.'); }
     };

@@ -1,0 +1,217 @@
+package main
+
+// The daily plan, read from site/plan.json (the same file the app uses), so the
+// Claude connector sees exactly what the Plan tab shows. dayPlan mirrors the
+// app's planItems() and mealFoods() in site/app.js: keep the two in step.
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+type Food struct {
+	N  string  `json:"n"`
+	K  float64 `json:"k"`
+	P  float64 `json:"p"`
+	C  float64 `json:"c"`
+	F  float64 `json:"f"`
+	S  float64 `json:"s"`
+	Fi float64 `json:"fi"`
+}
+
+type Plan struct {
+	Foods map[string]Food `json:"foods"`
+	Meals []struct {
+		ID      string   `json:"id"`
+		Name    string   `json:"name"`
+		Base    []string `json:"base"`
+		Choices []string `json:"choices"`
+	} `json:"meals"`
+	Supplements []struct {
+		ID    string `json:"id"`
+		Label string `json:"l"`
+	} `json:"supplements"`
+	LightDays []string           `json:"lightDays"`
+	Defaults  map[string]float64 `json:"defaults"`
+	Week      []struct {
+		Shake     string `json:"shake"`
+		Train     string `json:"train"`
+		TrainAt   string `json:"trainAt"`
+		TrainNote string `json:"trainNote"`
+		Rest      bool   `json:"rest"`
+	} `json:"week"`
+	Rotation [][]string `json:"rotation"` // [lunch food, lunch label, dinner food, dinner label]
+}
+
+func loadPlan(staticDir string) (*Plan, error) {
+	b, err := os.ReadFile(filepath.Join(staticDir, "plan.json"))
+	if err != nil {
+		return nil, err
+	}
+	var p Plan
+	if err := json.Unmarshal(b, &p); err != nil {
+		return nil, fmt.Errorf("plan.json: %w", err)
+	}
+	if len(p.Week) != 7 || len(p.Rotation) != 7 || len(p.Foods) == 0 {
+		return nil, fmt.Errorf("plan.json: need 7 week days, 7 rotation rows and a food table")
+	}
+	for _, m := range p.Meals {
+		for _, id := range append(append([]string{}, m.Base...), m.Choices...) {
+			if _, ok := p.Foods[id]; !ok {
+				return nil, fmt.Errorf("plan.json: meal %s uses unknown food %q", m.ID, id)
+			}
+		}
+	}
+	return &p, nil
+}
+
+// Macros are per portion; all in grams except kcal.
+type Macros struct {
+	Kcal    float64 `json:"kcal"`
+	Protein float64 `json:"protein_g"`
+	Carbs   float64 `json:"carbs_g"`
+	Fat     float64 `json:"fat_g"`
+	SatFat  float64 `json:"sat_fat_g"`
+	Fiber   float64 `json:"fiber_g"`
+}
+
+func (m *Macros) add(o Macros) {
+	m.Kcal += o.Kcal
+	m.Protein += o.Protein
+	m.Carbs += o.Carbs
+	m.Fat += o.Fat
+	m.SatFat += o.SatFat
+	m.Fiber += o.Fiber
+}
+
+func (m Macros) rounded() Macros {
+	r := func(v float64) float64 { return math.Round(v*10) / 10 }
+	return Macros{r(m.Kcal), r(m.Protein), r(m.Carbs), r(m.Fat), r(m.SatFat), r(m.Fiber)}
+}
+
+func (f Food) macros(servings float64) Macros {
+	return Macros{f.K * servings, f.P * servings, f.C * servings, f.F * servings, f.S * servings, f.Fi * servings}
+}
+
+// FoodLine is one food in a planned meal.
+type FoodLine struct {
+	FoodID   string  `json:"food_id,omitempty"`
+	Name     string  `json:"name"`
+	Estimate bool    `json:"estimate,omitempty"` // macros guessed, not from the food table
+	Macros   Macros  `json:"macros"`
+	Servings float64 `json:"servings,omitempty"`
+}
+
+type PlannedMeal struct {
+	Meal    string     `json:"meal"` // id: pre, bf, lunch, dinner, night
+	Name    string     `json:"name"`
+	Time    string     `json:"time"`
+	Foods   []FoodLine `json:"foods"`
+	Totals  Macros     `json:"totals"`
+	Changed bool       `json:"changed"` // true: not the standard plan for this day
+	Note    string     `json:"note,omitempty"`
+}
+
+type DayPlan struct {
+	Date        string        `json:"date"`
+	Weekday     string        `json:"weekday"`
+	Training    string        `json:"training"`
+	TrainingAt  string        `json:"training_at"`
+	RestDayCut  bool          `json:"rest_day_cut"` // no banana, 100 g rice on rest days
+	Meals       []PlannedMeal `json:"meals"`
+	Planned     Macros        `json:"planned_totals"`
+	Supplements []string      `json:"supplements"` // read-only: never changed by the connector
+}
+
+// planChange is what a plan_changes row holds. Items empty = back to the plan.
+type planChange struct {
+	Items []changeItem `json:"items,omitempty"`
+	Note  string       `json:"note,omitempty"`
+	By    string       `json:"by,omitempty"`
+}
+
+// changeItem uses the app's short macro names, as day log entries do.
+type changeItem struct {
+	FoodID string  `json:"food,omitempty"`
+	Name   string  `json:"name"`
+	K      float64 `json:"k"`
+	P      float64 `json:"p"`
+	C      float64 `json:"c"`
+	F      float64 `json:"f"`
+	S      float64 `json:"s"`
+	Fi     float64 `json:"fi"`
+	Est    bool    `json:"est,omitempty"`
+}
+
+// mealTimes mirrors the fixed times in planItems(); the shake follows the week.
+var mealTimes = map[string]string{"bf": "9:00", "lunch": "12:00", "dinner": "17:00", "night": "21:00"}
+
+func (p *Plan) dayPlan(date time.Time, changes map[string]json.RawMessage) DayPlan {
+	wd := int(date.Weekday())
+	w, rot := p.Week[wd], p.Rotation[wd]
+	d := DayPlan{
+		Date: date.Format(dateLayout), Weekday: date.Weekday().String(),
+		Training: w.Train, TrainingAt: w.TrainAt, RestDayCut: w.Rest,
+	}
+	for _, m := range p.Meals {
+		var ch planChange
+		if raw, ok := changes[m.ID]; ok {
+			json.Unmarshal(raw, &ch) //nolint:errcheck // a bad row just means "no change"
+		}
+		t := mealTimes[m.ID]
+		if m.ID == "pre" {
+			if w.Shake == "" && len(ch.Items) == 0 {
+				continue // no pre-workout shake on this weekday
+			}
+			t = w.Shake
+		}
+		pm := PlannedMeal{Meal: m.ID, Name: m.Name, Time: t}
+		if len(ch.Items) > 0 {
+			pm.Changed, pm.Note = true, ch.Note
+			for _, it := range ch.Items {
+				pm.Foods = append(pm.Foods, FoodLine{FoodID: it.FoodID, Name: it.Name, Estimate: it.Est,
+					Macros: Macros{it.K, it.P, it.C, it.F, it.S, it.Fi}.rounded()})
+			}
+		} else {
+			ids := append([]string{}, m.Base...)
+			if w.Rest { // the plan's rest-day cut, as mealFoods(..., fromPlan=true)
+				out := ids[:0]
+				for _, id := range ids {
+					switch id {
+					case "banana":
+						continue
+					case "rice":
+						id = "rice100"
+					}
+					out = append(out, id)
+				}
+				ids = out
+			}
+			switch m.ID {
+			case "lunch":
+				ids = append(ids, rot[0])
+			case "dinner":
+				ids = append(ids, rot[2])
+			}
+			for _, id := range ids {
+				f := p.Foods[id]
+				pm.Foods = append(pm.Foods, FoodLine{FoodID: id, Name: f.N, Macros: f.macros(1).rounded()})
+			}
+		}
+		for _, fl := range pm.Foods {
+			pm.Totals.add(fl.Macros)
+		}
+		pm.Totals = pm.Totals.rounded()
+		d.Planned.add(pm.Totals)
+		d.Meals = append(d.Meals, pm)
+	}
+	d.Planned = d.Planned.rounded()
+	for _, s := range p.Supplements {
+		d.Supplements = append(d.Supplements, s.Label)
+	}
+	return d
+}

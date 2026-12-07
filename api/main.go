@@ -72,6 +72,16 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	mcpHash, err := parseMCPTokenHash(os.Getenv("MCP_TOKEN_SHA256"))
+	if err != nil {
+		return err
+	}
+	staticDir := env("STATIC_DIR", "../site")
+	plan, err := loadPlan(staticDir)
+	if err != nil {
+		return err
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -101,10 +111,13 @@ func run(log *slog.Logger) error {
 		tz:           tz,
 		secureCookie: env("COOKIE_SECURE", "true") == "true",
 		trustProxy:   env("TRUST_PROXY", "false") == "true",
-		staticDir:    env("STATIC_DIR", "../site"),
+		staticDir:    staticDir,
 		limiter:      newLimiter(5, time.Minute),
 		log:          log,
 		now:          time.Now,
+		plan:         plan,
+		mcpTokenHash: mcpHash,
+		mcpLimiter:   newLimiter(120, time.Minute),
 	}
 
 	srv := &http.Server{
@@ -121,7 +134,7 @@ func run(log *slog.Logger) error {
 	errc := make(chan error, 2)
 	go func() { errc <- srv.ListenAndServe() }()
 	go func() { errc <- metrics.ListenAndServe() }()
-	log.Info("listening", "addr", srv.Addr, "metrics", metrics.Addr, "tz", tz.String())
+	log.Info("listening", "addr", srv.Addr, "metrics", metrics.Addr, "tz", tz.String(), "mcp", len(mcpHash) > 0)
 
 	select {
 	case err := <-errc:

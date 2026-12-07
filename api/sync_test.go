@@ -14,11 +14,26 @@ type syncOut struct {
 		Data      map[string]any `json:"data"`
 		UpdatedAt string         `json:"updatedAt"`
 	} `json:"days"`
+	Changes []struct {
+		Date      string         `json:"date"`
+		Meal      string         `json:"meal"`
+		Data      map[string]any `json:"data"`
+		UpdatedAt string         `json:"updatedAt"`
+	} `json:"changes"`
 	Settings *struct {
 		Data      map[string]any `json:"data"`
 		UpdatedAt string         `json:"updatedAt"`
 	} `json:"settings"`
 	More bool `json:"more"`
+}
+
+func (o syncOut) change(date, meal string) map[string]any {
+	for _, c := range o.Changes {
+		if c.Date == date && c.Meal == meal {
+			return c.Data
+		}
+	}
+	return nil
 }
 
 func (o syncOut) day(date string) map[string]any {
@@ -114,6 +129,9 @@ func TestSyncValidation(t *testing.T) {
 		`{"cursor":0,"days":[` + dayJSON("2026-12-01", "a", "2026-12-01T00:00:00Z") + `,` + dayJSON("2026-12-01", "b", "2026-12-01T00:00:00Z") + `]}`,
 		`{"cursor":0,"days":[],"settings":{"data":"x","updatedAt":"2026-12-01T00:00:00Z"}}`,
 		`{"cursor":0,"days":[],"extra":1}`,
+		`{"cursor":0,"days":[],"changes":[{"date":"2026-12-01","meal":"snack","data":{},"updatedAt":"2026-12-01T00:00:00Z"}]}`,
+		`{"cursor":0,"days":[],"changes":[{"date":"2026-12-01","meal":"lunch","data":[],"updatedAt":"2026-12-01T00:00:00Z"}]}`,
+		`{"cursor":0,"days":[],"changes":[{"date":"2026-12-01","meal":"lunch","data":{},"updatedAt":"2026-12-01T00:00:00Z"},{"date":"2026-12-01","meal":"lunch","data":{},"updatedAt":"2026-12-01T00:00:00Z"}]}`,
 		`{"cursor":0,"days":[{"date":"2026-12-01","data":{"notes":"` + strings.Repeat("x", 70<<10) + `"},"updatedAt":"2026-12-01T00:00:00Z"}]}`,
 	} {
 		if code := e.do("POST", "/api/sync", body, nil); code != 400 {
@@ -144,5 +162,38 @@ func TestSyncPagesLargePulls(t *testing.T) {
 	e.do("POST", "/api/sync", fmt.Sprintf(`{"cursor":%d,"days":[]}`, p1.Cursor), &p2)
 	if len(p2.Days) != 20 || p2.More {
 		t.Fatalf("second page: %d days, more=%v", len(p2.Days), p2.More)
+	}
+}
+
+// Plan changes sync on their own rows: a change never touches the day log, and
+// a stale day log pushed from an offline phone never touches a change.
+func TestSyncPlanChanges(t *testing.T) {
+	e := setup(t)
+	e.login()
+	var phone syncOut
+	e.do("POST", "/api/sync", `{"cursor":0,"days":[`+dayJSON("2026-12-03", "ate breakfast", "2026-12-03T14:00:00Z")+`]}`, &phone)
+
+	// Mac changes lunch.
+	var mac syncOut
+	if code := e.do("POST", "/api/sync", `{"cursor":0,"days":[],"changes":[{"date":"2026-12-03","meal":"lunch","data":{"items":[{"name":"Tofu","k":200}],"by":"app"},"updatedAt":"2026-12-03T15:00:00Z"}]}`, &mac); code != 200 {
+		t.Fatalf("push change = %d", code)
+	}
+	if mac.change("2026-12-03", "lunch") == nil || mac.day("2026-12-03")["notes"] != "ate breakfast" {
+		t.Fatalf("mac response = %+v", mac)
+	}
+
+	// The phone, offline since, pushes an edit of the same day: both survive.
+	var r syncOut
+	e.do("POST", "/api/sync", fmt.Sprintf(`{"cursor":%d,"days":[%s]}`, phone.Cursor, dayJSON("2026-12-03", "ate lunch", "2026-12-03T16:00:00Z")), &r)
+	if r.day("2026-12-03")["notes"] != "ate lunch" || r.change("2026-12-03", "lunch") == nil {
+		t.Fatalf("phone pull = %+v", r)
+	}
+
+	// Back to plan ({}), an older write of the change loses.
+	e.do("POST", "/api/sync", `{"cursor":0,"days":[],"changes":[{"date":"2026-12-03","meal":"lunch","data":{},"updatedAt":"2026-12-03T17:00:00Z"}]}`, nil)
+	var r2 syncOut
+	e.do("POST", "/api/sync", `{"cursor":0,"days":[],"changes":[{"date":"2026-12-03","meal":"lunch","data":{"items":[{"name":"old"}]},"updatedAt":"2026-12-03T15:30:00Z"}]}`, &r2)
+	if got := r2.change("2026-12-03", "lunch"); got == nil || len(got) != 0 {
+		t.Fatalf("change after reset + older push = %v, want {}", got)
 	}
 }

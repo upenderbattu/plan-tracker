@@ -52,6 +52,9 @@ spec:
               valueFrom: {secretKeyRef: {name: {{ .Values.databaseSecret }}, key: uri}}
             - name: COACH_PASSWORD_HASH
               valueFrom: {secretKeyRef: {name: {{ .Values.coachSecret }}, key: hash}}
+            # Claude connector token hash; optional: without the secret, /mcp is off.
+            - name: MCP_TOKEN_SHA256
+              valueFrom: {secretKeyRef: {name: {{ .Values.mcpSecret }}, key: sha256, optional: true}}
           # Startup runs migrations (with a lock) and may wait for the database.
           startupProbe:
             httpGet: {path: /healthz, port: http}

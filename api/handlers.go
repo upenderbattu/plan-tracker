@@ -23,6 +23,9 @@ type App struct {
 	limiter      *limiter
 	log          *slog.Logger
 	now          func() time.Time
+	plan         *Plan    // site/plan.json, for the Claude connector
+	mcpTokenHash []byte   // SHA-256 of the connector's bearer token; nil = /mcp off
+	mcpLimiter   *limiter // all /mcp requests, after the token check
 }
 
 const dateLayout = "2006-01-02"
@@ -43,6 +46,12 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/share", a.coach(a.getShare))
 	mux.HandleFunc("POST /api/share/rotate", a.coach(a.rotateShare))
 	mux.HandleFunc("POST /api/sync", a.coach(a.sync)) // diet sync, step 5
+
+	// Claude connector (mcp.go): bearer token, not the coach cookie.
+	mcpH := a.mcpHandler()
+	mux.Handle("POST /mcp", mcpH)
+	mux.Handle("GET /mcp", mcpH)
+	mux.Handle("DELETE /mcp", mcpH)
 
 	// Trainee side: no login, just the private link.
 	mux.HandleFunc("GET /api/w/{token}", a.publicWorkouts)

@@ -1,0 +1,494 @@
+{
+ "_about": "The daily plan, shared by the app (site/app.js) and the server (api/plan.go, for the Claude connector). Source: \"Upen: Strict Health & Performance Plan (Dec 2026)\". Edit here; week and rotation are indexed by weekday, 0 = Sunday. Food macros are per portion: k kcal, p protein, c carbs, f fat, s saturated fat, fi fiber (grams).",
+ "foods": {
+  "whey": {
+   "n": "Whey isolate, 20 g",
+   "k": 80,
+   "p": 16,
+   "c": 1,
+   "f": 0.5,
+   "s": 0.3,
+   "fi": 0
+  },
+  "collagen": {
+   "n": "Collagen peptides, 10 g",
+   "k": 40,
+   "p": 9,
+   "c": 0,
+   "f": 0,
+   "s": 0,
+   "fi": 0
+  },
+  "banana": {
+   "n": "Banana, 100 g",
+   "k": 90,
+   "p": 1,
+   "c": 23,
+   "f": 0.3,
+   "s": 0.1,
+   "fi": 2.6
+  },
+  "oats": {
+   "n": "Rolled oats, 50 g dry",
+   "k": 190,
+   "p": 6.5,
+   "c": 33,
+   "f": 3.5,
+   "s": 0.6,
+   "fi": 5
+  },
+  "chia": {
+   "n": "Chia, 10 g",
+   "k": 49,
+   "p": 1.7,
+   "c": 4,
+   "f": 3,
+   "s": 0.3,
+   "fi": 3.4
+  },
+  "flax": {
+   "n": "Ground flax, 10 g",
+   "k": 53,
+   "p": 2,
+   "c": 3,
+   "f": 4,
+   "s": 0.4,
+   "fi": 2.7
+  },
+  "hemp": {
+   "n": "Hemp hearts, 10 g",
+   "k": 57,
+   "p": 3,
+   "c": 1,
+   "f": 5,
+   "s": 0.5,
+   "fi": 0.4
+  },
+  "cottage": {
+   "n": "1% cottage cheese, 100 g",
+   "k": 72,
+   "p": 12,
+   "c": 3,
+   "f": 1,
+   "s": 0.6,
+   "fi": 0
+  },
+  "soy150": {
+   "n": "Unsweetened soy milk, 150 ml",
+   "k": 50,
+   "p": 5,
+   "c": 1.5,
+   "f": 2.5,
+   "s": 0.4,
+   "fi": 0.5
+  },
+  "blueb": {
+   "n": "Blueberries, 80 g",
+   "k": 46,
+   "p": 0.6,
+   "c": 11.5,
+   "f": 0.3,
+   "s": 0,
+   "fi": 1.9
+  },
+  "walnut": {
+   "n": "Walnuts, 15 g",
+   "k": 98,
+   "p": 2.3,
+   "c": 2,
+   "f": 9.8,
+   "s": 0.9,
+   "fi": 1
+  },
+  "psy": {
+   "n": "Psyllium husk, 5 g",
+   "k": 15,
+   "p": 0,
+   "c": 3,
+   "f": 0,
+   "s": 0,
+   "fi": 4
+  },
+  "rice": {
+   "n": "Rice + quinoa, cooked, 150 g",
+   "k": 188,
+   "p": 5,
+   "c": 36,
+   "f": 1.8,
+   "s": 0.4,
+   "fi": 2.5
+  },
+  "rice100": {
+   "n": "Rice + quinoa, cooked, 100 g (rest day)",
+   "k": 125,
+   "p": 3.3,
+   "c": 24,
+   "f": 1.2,
+   "s": 0.3,
+   "fi": 1.7
+  },
+  "lentil": {
+   "n": "Lentils / dal, cooked, 100 g",
+   "k": 116,
+   "p": 9,
+   "c": 20,
+   "f": 0.4,
+   "s": 0.1,
+   "fi": 8
+  },
+  "veg250": {
+   "n": "Vegetables, 250 g",
+   "k": 80,
+   "p": 4,
+   "c": 15,
+   "f": 0.5,
+   "s": 0.1,
+   "fi": 6
+  },
+  "oil14": {
+   "n": "Olive oil, 1 tbsp",
+   "k": 120,
+   "p": 0,
+   "c": 0,
+   "f": 14,
+   "s": 1.9,
+   "fi": 0
+  },
+  "oil10": {
+   "n": "Olive oil, 2 tsp",
+   "k": 90,
+   "p": 0,
+   "c": 0,
+   "f": 10,
+   "s": 1.4,
+   "fi": 0
+  },
+  "fish120": {
+   "n": "Fish (salmon/steelhead), 120 g raw",
+   "k": 185,
+   "p": 26,
+   "c": 0,
+   "f": 7,
+   "s": 1.5,
+   "fi": 0
+  },
+  "fish100": {
+   "n": "Fish (salmon/steelhead), 100 g raw",
+   "k": 155,
+   "p": 22,
+   "c": 0,
+   "f": 6,
+   "s": 1.2,
+   "fi": 0
+  },
+  "tofu200": {
+   "n": "Tofu, 200 g",
+   "k": 170,
+   "p": 20,
+   "c": 4,
+   "f": 9,
+   "s": 1.3,
+   "fi": 2
+  },
+  "tofu150": {
+   "n": "Tofu, 150 g",
+   "k": 128,
+   "p": 15,
+   "c": 3,
+   "f": 7,
+   "s": 1,
+   "fi": 1.5
+  },
+  "tempeh120": {
+   "n": "Tempeh, 120 g",
+   "k": 230,
+   "p": 24,
+   "c": 10,
+   "f": 13,
+   "s": 2.6,
+   "fi": 0
+  },
+  "egg": {
+   "n": "1 whole egg + 3 whites",
+   "k": 123,
+   "p": 17,
+   "c": 1,
+   "f": 5,
+   "s": 1.6,
+   "fi": 0
+  },
+  "sardine": {
+   "n": "Sardines, 1 can (90 g)",
+   "k": 190,
+   "p": 22,
+   "c": 0,
+   "f": 11,
+   "s": 2.7,
+   "fi": 0
+  },
+  "tilapia": {
+   "n": "Tilapia, 150 g raw",
+   "k": 145,
+   "p": 30,
+   "c": 0,
+   "f": 3,
+   "s": 1,
+   "fi": 0
+  },
+  "sweetpot": {
+   "n": "Sweet potato, 120 g",
+   "k": 105,
+   "p": 2,
+   "c": 24,
+   "f": 0,
+   "s": 0,
+   "fi": 3.5
+  },
+  "avocado": {
+   "n": "Avocado, 50 g",
+   "k": 80,
+   "p": 1,
+   "c": 4,
+   "f": 7,
+   "s": 1,
+   "fi": 3.4
+  },
+  "golden": {
+   "n": "Golden milk (soy, 200 ml)",
+   "k": 75,
+   "p": 6,
+   "c": 3,
+   "f": 3.5,
+   "s": 0.5,
+   "fi": 0.4
+  }
+ },
+ "meals": [
+  {
+   "id": "pre",
+   "name": "Pre-workout",
+   "base": [
+    "whey",
+    "collagen",
+    "banana"
+   ]
+  },
+  {
+   "id": "bf",
+   "name": "Breakfast",
+   "base": [
+    "oats",
+    "chia",
+    "flax",
+    "hemp",
+    "cottage",
+    "soy150",
+    "blueb",
+    "walnut"
+   ]
+  },
+  {
+   "id": "lunch",
+   "name": "Lunch",
+   "base": [
+    "rice",
+    "lentil",
+    "veg250",
+    "oil14"
+   ],
+   "choices": [
+    "fish120",
+    "tofu200",
+    "tempeh120"
+   ]
+  },
+  {
+   "id": "dinner",
+   "name": "Dinner",
+   "base": [
+    "sweetpot",
+    "veg250",
+    "oil10",
+    "avocado"
+   ],
+   "choices": [
+    "fish100",
+    "tofu150",
+    "egg",
+    "sardine",
+    "tilapia"
+   ]
+  },
+  {
+   "id": "night",
+   "name": "Golden milk",
+   "base": [
+    "golden"
+   ]
+  }
+ ],
+ "supplements": [
+  {
+   "id": "haleem",
+   "l": "Haleem seeds water (on waking)"
+  },
+  {
+   "id": "d3k2",
+   "l": "D3 + K2 (9:00 with breakfast)"
+  },
+  {
+   "id": "vitc",
+   "l": "Vitamin C (9:00)"
+  },
+  {
+   "id": "ster1",
+   "l": "Plant sterols 1 g (9:00)"
+  },
+  {
+   "id": "psy1",
+   "l": "Psyllium 5 g in 300 ml water (11:00)",
+   "food": "psy"
+  },
+  {
+   "id": "psy2",
+   "l": "Psyllium 5 g in 300 ml water (16:30)",
+   "food": "psy"
+  },
+  {
+   "id": "ster2",
+   "l": "Plant sterols 1 g (dinner)"
+  },
+  {
+   "id": "zmo",
+   "l": "ZMO (21:00)"
+  },
+  {
+   "id": "mg",
+   "l": "Magnesium bisglycinate (21:00)"
+  },
+  {
+   "id": "ash",
+   "l": "Ashwagandha tablet (21:00)"
+  }
+ ],
+ "training": [
+  "Rest",
+  "CrossFit",
+  "Zone 2",
+  "4 x 4 intervals"
+ ],
+ "lightDays": [
+  "Rest",
+  "Zone 2"
+ ],
+ "defaults": {
+  "kcal": 2100,
+  "p": 135,
+  "c": 205,
+  "f": 80,
+  "s": 15,
+  "fi": 45,
+  "w": 3,
+  "rest": 150,
+  "sw": 74,
+  "gw": 70
+ },
+ "week": [
+  {
+   "wake": "6:30",
+   "train": "Zone 2",
+   "trainAt": "8:00",
+   "rest": true,
+   "trainNote": "45-50 min bike, rower, incline walk or easy run at 120-140 bpm"
+  },
+  {
+   "wake": "5:45",
+   "sham": "5:55",
+   "shake": "6:30",
+   "train": "CrossFit",
+   "trainAt": "7:00"
+  },
+  {
+   "wake": "5:00",
+   "shake": "5:25",
+   "train": "CrossFit",
+   "trainAt": "6:00",
+   "sham": "7:45"
+  },
+  {
+   "wake": "5:45",
+   "sham": "5:55",
+   "shake": "6:30",
+   "train": "Zone 2",
+   "trainAt": "7:00",
+   "rest": true,
+   "trainNote": "45-50 min bike, rower, incline walk or easy run at 120-140 bpm"
+  },
+  {
+   "wake": "5:00",
+   "shake": "5:25",
+   "train": "CrossFit",
+   "trainAt": "6:00",
+   "sham": "7:45"
+  },
+  {
+   "wake": "5:45",
+   "sham": "5:55",
+   "shake": "6:30",
+   "train": "CrossFit",
+   "trainAt": "7:00"
+  },
+  {
+   "wake": "6:00",
+   "sham": "6:15",
+   "shake": "7:30",
+   "train": "4 x 4 intervals",
+   "trainAt": "8:00",
+   "trainNote": "10 min warm-up, 4 x 4 min hard (165-175 bpm) with 3 min easy, 5 min cool-down"
+  }
+ ],
+ "rotation": [
+  [
+   "fish120",
+   "Wild salmon 120 g",
+   "tilapia",
+   "Tilapia 150 g (or tofu 150 g)"
+  ],
+  [
+   "fish120",
+   "Wild salmon 120 g",
+   "fish100",
+   "Steelhead trout 100 g"
+  ],
+  [
+   "tofu200",
+   "Tofu 200 g",
+   "egg",
+   "1 whole egg + 3 whites, scrambled"
+  ],
+  [
+   "fish120",
+   "Steelhead trout 120 g",
+   "sardine",
+   "Sardines, 1 can (90 g)"
+  ],
+  [
+   "tempeh120",
+   "Tempeh 120 g",
+   "egg",
+   "1 whole egg + 3 whites, scrambled"
+  ],
+  [
+   "fish120",
+   "Wild salmon 120 g",
+   "tofu150",
+   "Tofu 150 g"
+  ],
+  [
+   "tofu200",
+   "Tofu 200 g (or tempeh)",
+   "fish100",
+   "Wild salmon 100 g"
+  ]
+ ]
+}
