@@ -130,7 +130,7 @@ jobs:
   # don't start workflows, so this can't loop.
   release:
     needs: [image, scan]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' # dispatch: re-run a release whose push trigger was lost
     runs-on: ubuntu-latest
     permissions:
       contents: write
