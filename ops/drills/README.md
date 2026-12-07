@@ -44,3 +44,32 @@ KUBECONFIG=~/.kube/plan-prod.yaml ops/drills/app-down-drill.sh
 (`max_over_time(...[2m]) == 0`) plus `for: 1m`, so one blip never pages; then
 Alertmanager's 30 s `group_wait`. To page faster, shorten those, at the cost of
 more false pages.
+
+## Pod-kill drill (`pod-kill-drill.sh`)
+
+Under load from the Mac (6 workers on `/readyz`): deletes one of the two app
+pods gracefully, then crashes one for real (SIGQUIT from a debug container; the
+image has no shell). `ONLY=crash` runs only the crash. No outage expected.
+
+| Date | Graceful | Crash | Notes |
+| --- | --- | --- | --- |
+| 2026-12-07 | 0 of 1,906 failed; Ready in 26 s | 12 of 951 failed (502, within 1 s); restarted in 3 s | Then the Traefik retry fix: 3 and 6 failed per crash. [Postmortem](../../docs/postmortems/2026-12-07-pod-crash.md) |
+
+## Bad-image drill (`bad-image-drill.sh`)
+
+Releases a copy of the running image that exits at startup, through a commit to
+`values-prod.yaml`; watches users, the rollout and alerts; reverts with `git revert`.
+
+| Date | Users | First alert | Rollback | Notes |
+| --- | --- | --- | --- | --- |
+| 2026-12-07 | 0 of 9,009 failed | `TargetDown` after 10 min 50 s (indirect) | healthy 6 s after the revert push | Added `PlanTrackerReleaseStuck` (5 min). [Postmortem](../../docs/postmortems/2026-12-07-bad-image.md) |
+
+## NetworkPolicy drill (`netpol-drill.sh`)
+
+Commits a NetworkPolicy with the wrong app label, watches 5 minutes, deletes the
+app pods (as a reboot would), waits for `PlanTrackerDown`, pauses for triage
+(`touch` the file it prints), reverts. A real outage.
+
+| Date | Latent | Outage | Alert | Triage → revert | Recovery | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-07 | 5 min, 0 failed | 6 min 28 s, 5,152 failed (503) | `PlanTrackerDown` after 3 min 8 s | 2 min 40 s (k8s-triage-prod + git log) | 49 s | CI check for NetworkPolicy selectors added. [Postmortem](../../docs/postmortems/2026-12-07-netpol.md) |

@@ -11,7 +11,7 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 | 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | Done 2026-12-04 (3a to 3e: `plan-prod` with k3s, Tailscale-only admin; Argo CD app of apps, cert-manager, Sealed Secrets; CNPG Postgres 17 with Barman Cloud Plugin backups to OCI, restore drill passed in 85 s; the app live at https://plan.upenderbattu.com with a Let's Encrypt certificate; 3e release pipeline live: scanned-by-digest images released by CI, rolled back by git revert). Phone data moved and the Netlify deploy retired the same day. Step 3 done |
 | 4. Observability and SLOs | Done 2026-12-07: Prometheus, Grafana SLO dashboard, Loki, availability and latency SLOs with tested burn-rate alerts to ntfy, Healthchecks.io dead man's switch; app-down drill paged in ~3.5 min |
 | 5. Diet sync through the API | Done 2026-12-07: offline-first sync through POST /api/sync, last write wins per day; phone and Mac confirmed |
-| 6. Chaos, incidents, postmortems | After 5 |
+| 6. Chaos, incidents, postmortems | First 3 drills done 2026-12-07 (pod crash, bad image, NetworkPolicy), each with a postmortem and a fix or alert; still to do: Postgres disk full, TLS expiry, VM reboot, and the full VM rebuild |
 | 7. AI: Claude connector for the diet plan; coach assistant (Claude API) | 7a (Claude connector) done 2026-12-07: "no non-veg today" from the Claude app changed the Plan tab; 7b (workout drafts) not started |
 | Ops agent skills | Built inside steps 3c, 3e, 4 and 6 (see below) |
 
@@ -153,6 +153,8 @@ Known limits, worth saying in interviews: conflicts are per day, so two devices 
 - For each: did the alert fire, did your sre-agent-lab triage agent find the cause, how long to recover. Write a one-page postmortem (timeline, impact, root cause, what changes).
 - Skills `chaos-drill` and `postmortem` (see Ops agent skills).
 - **Done when:** three postmortems written; each led to a fix, an alert or a runbook.
+
+**Progress 2026-12-07:** three drills, three postmortems in docs/postmortems/, each with a change: Traefik retry middleware (pod crash), `PlanTrackerReleaseStuck` alert (bad image: no user impact but an 11-minute silent stuck release), CI check that NetworkPolicy selectors match real pods (NetworkPolicy typo: 5 minutes latent, then a 6.5-minute outage). The sre-agent-lab triage agent now has its own read-only identity on plan-prod (k8s-triage-prod) and diagnosed drill 3 in 4 tool calls plus `git log`. Skills `chaos-drill` and `postmortem` written. Still to do: Postgres disk full, TLS expiry, VM reboot, the full VM rebuild; the to-do items in each postmortem.
 - **Interview topics:** this becomes your "tell me about an incident" answer, with real numbers.
 
 ## Step 7a: Claude connector for the diet plan

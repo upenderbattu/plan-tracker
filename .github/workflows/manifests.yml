@@ -3,9 +3,9 @@ name: Manifests CI
 on:
   push:
     branches: [main]
-    paths: ["deploy/**", ".github/workflows/manifests.yml"]
+    paths: ["deploy/**", "ops/checks/**", ".github/workflows/manifests.yml"]
   pull_request:
-    paths: ["deploy/**", ".github/workflows/manifests.yml"]
+    paths: ["deploy/**", "ops/checks/**", ".github/workflows/manifests.yml"]
   workflow_dispatch:
 
 permissions:
@@ -37,6 +37,10 @@ jobs:
           | kubeconform -strict -summary -ignore-missing-schemas \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+      - name: NetworkPolicy selectors match real pods (drill 3, a wrong label is a latent outage)
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || pip install --user --break-system-packages --quiet pyyaml
+          python3 ops/checks/netpol-selectors.py
       - name: Generated monitoring files are up to date
         run: |
           python3 deploy/monitoring/tools/gen-slo-rules.py
