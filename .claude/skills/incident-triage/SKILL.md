@@ -17,7 +17,9 @@ Setup: `export KUBECONFIG=~/.kube/plan-prod.yaml` (needs Tailscale).
 2. **Outside view:** `curl -sS -o /dev/null -w '%{http_code} %{time_total}\n' https://plan.upenderbattu.com/readyz`
    and `ops/release-check.sh` (CI, pinned vs running image, Argo CD, smoke test, certificate).
 3. **Cluster:** run BOTH `list_unhealthy_pods` and `list_services_without_endpoints`
-   from the k8s-triage MCP tools (a Service can be broken while its pods look fine),
+   from the **k8s-triage-prod** MCP tools (the server named k8s-triage points at the
+   sre-agent-lab kind cluster, not here; if k8s-triage-prod answers 401, its 12 h
+   token expired: run `ops/triage-kubeconfig.sh`, then restart the Claude app) (a Service can be broken while its pods look fine),
    then `get_events`, `get_logs` and `get_endpoints` for what they point at.
    Without the MCP tools: `kubectl get pods -A | grep -v Running`, `kubectl -n plan-tracker get events --sort-by=.lastTimestamp`.
 4. **Recent change?** `git log --oneline -10 origin/main` and Argo CD's sync revision
