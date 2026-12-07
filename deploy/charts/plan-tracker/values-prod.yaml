@@ -3,4 +3,4 @@
 # Roll back: git revert the release commit.
 image:
   tag: sha-f59c489781f223985ed09c4e32e039f6ca62549e
-  digest: sha256:704bd0ea5c69577fceedc82c50e131bc4641bfd76d6ae53590e9150860421daa
+  digest: sha256:82fae85b1b88f7ca2d7f0a39e32880f531fe0fd0d47ff855ab2ddbf46942eac9
