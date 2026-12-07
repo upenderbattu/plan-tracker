@@ -98,7 +98,9 @@ const mcpInstructions = `Plan Tracker: Upen's diet plan and food log (times are 
 	`dates YYYY-MM-DD, default today). Use get_day_plan before suggesting changes. ` +
 	`To change what Upen will eat, call set_meal with foods from list_foods ` +
 	`(food_id + servings) where possible; use custom items with estimated macros ` +
-	`only when no listed food fits. Try to keep the day's protein near the target ` +
+	`only when no listed food fits. Non-veg means meat, fish, seafood and eggs ` +
+	`(list_foods marks them non_veg); dairy, whey and plant foods are veg. ` +
+	`Try to keep the day's protein near the target ` +
 	`(get_targets). Changes show up in the app's Plan tab; reset_meal undoes one. ` +
 	`You cannot log meals as eaten: Upen does that in the app.`
 
@@ -331,7 +333,8 @@ func (a *App) toolTargets(ctx context.Context, _ struct{}) (TargetsOut, error) {
 
 type FoodOut struct {
 	FoodID string `json:"food_id"`
-	Name   string `json:"name"` // includes the portion
+	Name   string `json:"name"`    // includes the portion
+	NonVeg bool   `json:"non_veg"` // meat, fish, seafood or eggs
 	Macros Macros `json:"macros_per_serving"`
 }
 
@@ -349,8 +352,12 @@ type FoodsOut struct {
 
 func (a *App) toolFoods(_ context.Context, _ struct{}) (FoodsOut, error) {
 	out := FoodsOut{}
+	nonVeg := map[string]bool{}
+	for _, id := range a.plan.NonVeg {
+		nonVeg[id] = true
+	}
 	for id, f := range a.plan.Foods {
-		out.Foods = append(out.Foods, FoodOut{FoodID: id, Name: f.N, Macros: f.macros(1).rounded()})
+		out.Foods = append(out.Foods, FoodOut{FoodID: id, Name: f.N, NonVeg: nonVeg[id], Macros: f.macros(1).rounded()})
 	}
 	sort.Slice(out.Foods, func(i, j int) bool { return out.Foods[i].FoodID < out.Foods[j].FoodID })
 	for _, m := range a.plan.Meals {

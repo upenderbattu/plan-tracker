@@ -490,5 +490,12 @@
    "fish100",
    "Wild salmon 100 g"
   ]
+ ],
+ "nonVeg": [
+  "fish120",
+  "fish100",
+  "egg",
+  "sardine",
+  "tilapia"
  ]
 }

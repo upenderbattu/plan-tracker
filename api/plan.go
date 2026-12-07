@@ -35,6 +35,7 @@ type Plan struct {
 		ID    string `json:"id"`
 		Label string `json:"l"`
 	} `json:"supplements"`
+	NonVeg    []string           `json:"nonVeg"` // meat, fish, eggs
 	LightDays []string           `json:"lightDays"`
 	Defaults  map[string]float64 `json:"defaults"`
 	Week      []struct {
@@ -64,6 +65,11 @@ func loadPlan(staticDir string) (*Plan, error) {
 			if _, ok := p.Foods[id]; !ok {
 				return nil, fmt.Errorf("plan.json: meal %s uses unknown food %q", m.ID, id)
 			}
+		}
+	}
+	for _, id := range p.NonVeg {
+		if _, ok := p.Foods[id]; !ok {
+			return nil, fmt.Errorf("plan.json: nonVeg lists unknown food %q", id)
 		}
 	}
 	return &p, nil

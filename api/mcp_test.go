@@ -227,6 +227,12 @@ func TestMCPDayLogAndTargets(t *testing.T) {
 	if len(foods["foods"].([]any)) < 20 || len(foods["meals"].([]any)) != 5 {
 		t.Fatalf("list_foods = %v", foods)
 	}
+	for _, f := range foods["foods"].([]any) {
+		f := f.(map[string]any)
+		if want := f["food_id"] == "egg" || f["food_id"] == "fish120"; f["non_veg"] != want && (f["food_id"] == "egg" || f["food_id"] == "fish120" || f["food_id"] == "tofu200" || f["food_id"] == "cottage") {
+			t.Errorf("%s non_veg = %v", f["food_id"], f["non_veg"])
+		}
+	}
 }
 
 func TestNoOAuthDiscovery(t *testing.T) {
