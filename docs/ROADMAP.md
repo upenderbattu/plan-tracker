@@ -10,7 +10,7 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 | 2. Go API + Postgres, Coach tab, trainee link, CI (tests, Trivy, multi-arch image to GHCR) | Done, runs locally with `docker compose up`; not deployed yet |
 | 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | Done 2026-12-04 (3a to 3e: `plan-prod` with k3s, Tailscale-only admin; Argo CD app of apps, cert-manager, Sealed Secrets; CNPG Postgres 17 with Barman Cloud Plugin backups to OCI, restore drill passed in 85 s; the app live at https://plan.upenderbattu.com with a Let's Encrypt certificate; 3e release pipeline live: scanned-by-digest images released by CI, rolled back by git revert). Phone data moved and the Netlify deploy retired the same day. Step 3 done |
 | 4. Observability and SLOs | Done 2026-12-07: Prometheus, Grafana SLO dashboard, Loki, availability and latency SLOs with tested burn-rate alerts to ntfy, Healthchecks.io dead man's switch; app-down drill paged in ~3.5 min |
-| 5. Diet sync through the API | After 4 |
+| 5. Diet sync through the API | Done 2026-12-07: offline-first sync through POST /api/sync, last write wins per day; phone and Mac confirmed |
 | 6. Chaos, incidents, postmortems | After 5 |
 | 7. AI coach assistant (Claude API) | After 4; can move earlier |
 | Ops agent skills | Built inside steps 3c, 3e, 4 and 6 (see below) |
@@ -133,6 +133,12 @@ Not done: an outside probe of the URL itself (Healthchecks covers "the whole ser
 - **Interview topics:** SLI vs SLO vs SLA, error budgets, burn rates, the four golden signals, cardinality (why routes, not paths, are labels).
 
 ## Step 5: diet sync (about 2 sessions)
+
+**Done 2026-12-07:** you confirmed it on your phone and Mac (logged on one, showed on the other). `POST /api/sync` (api/sync.go) pushes a device's changed days and pulls everything newer in one request; tables `diet_days` and `diet_settings` (migration 002). Per day, the newer edit wins; edit times from the future are clamped to the server's clock; writes hold an advisory lock so revisions commit in order and no device can skip one. The app (sync block in app.js) marks changed days on every save and syncs on start, when it comes to the front, every minute and 1.5 s after a change; offline changes wait in storage. A device's first upload is marked "ancient", so old local data never overwrites the server's copy of a day. Settings shows the sync state; "Re-download from server" replaced "Erase all data".
+
+Tested locally with two "devices" (localhost and 127.0.0.1, separate storage): first upload of existing days, a meal logged on one shows on the other, both edited while the server was down (one reloaded offline and kept its changes), the newer edit won on both, re-download restores everything. Go tests cover conflicts, idempotent pushes, clamping, validation and paging.
+
+Known limits, worth saying in interviews: conflicts are per day, so two devices editing the same day offline keep only the newer edit; a device with a wrong clock can lose (or, up to the server's time, win) such conflicts. Health data now sits in Postgres and its nightly backups in your private Oracle bucket (encrypted at rest by Oracle, not by us).
 
 - API: your days, entries and settings stored per day (`days(date, data jsonb, updated_at)`), behind your coach login.
 - App: keep working offline; queue changes and sync when online; last write wins per day, by `updated_at`.
