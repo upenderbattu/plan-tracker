@@ -273,10 +273,14 @@ function togglePlanItem(itemId) {
   });
 }
 
-// "Ask Claude": opens Claude (app or claude.ai) with the question typed in. The
-// chat runs in your own Claude plan and changes the plan through the Plan
-// Tracker connector (api/mcp.go); the change shows here after the next sync.
-// Only the date and the question go in the link, never logged data.
+// "Ask Claude": the chat runs in your own Claude plan and changes the plan
+// through the Plan Tracker connector (api/mcp.go); the change shows here after
+// the next sync. With a chat link set in Settings (S.settings.claudeChat), a
+// tap copies the question and opens that chat (claude.ai can't pre-type into
+// an existing chat); without one it opens a new chat with the question typed.
+// Only the date and the question go in a link, never logged data.
+const CHAT_RE = /^https:\/\/claude\.ai\/chat\/[0-9a-f-]{36}$/;
+const claudeChat = () => CHAT_RE.test(S.settings.claudeChat || '') ? S.settings.claudeChat : '';
 function askClaude(d) {
   const day = parse(d).toLocaleDateString('en-US', {weekday:'long', month:'short', day:'numeric'}) + ` (${d})`;
   const asks = [
@@ -284,8 +288,10 @@ function askClaude(d) {
     ['Swap a meal', `Using Plan Tracker: show my plan for ${day} and suggest a swap for one meal. Ask me which meal before changing anything.`],
     ['How am I doing?', `Using Plan Tracker: compare what I logged on ${day} with my plan and targets. What should I eat for the rest of the day?`],
   ];
-  return `<div class="card"><div class="mute small">Ask Claude (opens Claude with the Plan Tracker connector)</div><div class="chips">` +
-    asks.map(([label, q]) => `<a class="chip" href="https://claude.ai/new?q=${encodeURIComponent(q)}" target="_blank" rel="noopener">${esc(label)}</a>`).join('') +
+  const chat = claudeChat();
+  const link = q => chat ? `href="${esc(chat)}" data-act="askc" data-q="${esc(q)}"` : `href="https://claude.ai/new?q=${encodeURIComponent(q)}"`;
+  return `<div class="card"><div class="mute small">${chat ? 'Ask Claude: copies the question and opens your Claude chat. Paste it there and send.' : 'Ask Claude (opens a new Claude chat; set your chat link in Settings to use one chat)'}</div><div class="chips">` +
+    asks.map(([label, q]) => `<a class="chip" ${link(q)} target="_blank" rel="noopener">${esc(label)}</a>`).join('') +
     `</div></div>`;
 }
 
@@ -604,6 +610,10 @@ function viewSettings() {
   <div class="card"><h2>Daily targets</h2>
     <div class="grid2">${fld('kcal', 'Calories (training day)')}${fld('rest', 'Rest-day reduction (kcal)')}${fld('p', 'Protein (g)')}${fld('c', 'Carbs (g)')}${fld('f', 'Fat (g)')}${fld('s', 'Saturated fat limit (g)')}${fld('fi', 'Fiber (g)')}${fld('w', 'Water (L)')}${fld('sw', 'Start weight (kg)')}${fld('gw', 'Goal weight (kg)')}</div>
     <div class="mute small" style="margin-top:8px">Rest days and Zone 2 days use the lower calorie target. Targets apply to all days, past and future.</div></div>
+  <div class="card"><h2>Claude chat</h2>
+    <label for="s-chat">Link to the chat the Ask Claude buttons open</label>
+    <input id="s-chat" data-chat="1" inputmode="url" autocomplete="off" placeholder="https://claude.ai/chat/..." value="${esc(s.claudeChat || '')}">
+    <div class="mute small" style="margin-top:6px">On claude.ai, open the chat and copy the address from the browser bar. Empty = each tap opens a new chat.</div></div>
   <div class="card"><h2>Sync</h2>
     <div class="small" style="margin-bottom:8px">${syncText()}</div>
     <div class="row"><button class="grow" data-act="syncnow">Sync now</button><button class="grow" data-act="redownload">Re-download from server</button></div></div>
@@ -649,6 +659,7 @@ function onClick(ev) {
     ui.pick = null; addFoods(ids, m.name); render();
   }
   else if (act === 'plog') { togglePlanItem(id); render(); }
+  else if (act === 'askc') { try { navigator.clipboard.writeText(el.dataset.q); } catch (e) { /* the chat still opens */ } }
   else if (act === 'unplan') { (S.plan[ui.date] = S.plan[ui.date] || {})[id] = {}; save(); render(); }
   else if (act === 'del') { edit(ui.date, d => { d.entries = d.entries.filter(e => e.id !== id); }); render(); }
   else if (act === 'quick') {
@@ -687,6 +698,10 @@ function onChange(ev) {
     const f = el.dataset.field;
     edit(ui.date, d => { d[f] = el.value; });
     if (f === 'train') render();
+  } else if (el.dataset.chat) {
+    const v = el.value.trim().replace(/[?#].*$/, '');
+    if (v === '' || CHAT_RE.test(v)) { S.settings.claudeChat = v; save(); el.value = v; }
+    else { alert('That is not a claude.ai chat link. It looks like https://claude.ai/chat/ followed by a long id.'); el.value = S.settings.claudeChat || ''; }
   } else if (el.dataset.setting) {
     const v = num(el.value);
     if (v !== null && v > 0) { S.settings[el.dataset.setting] = v; save(); }
