@@ -1,5 +1,6 @@
 # Production values, read by deploy/apps/plan-tracker-app.yaml.
-# DRILL (ops/drills/bad-image-drill.sh): a release that crashes on start.
+# Written by CI (api.yml, release job) after the image passed both scans.
+# Roll back: git revert the release commit.
 image:
-  tag: drill-bad-20261207-2102
-  digest: sha256:6f8515aae16eeb0bb952879e4b5aa6673840b2cec7dc4776cc6cd6bffdf52f5c
+  tag: sha-a28646fc1f0bc1ddf2daa17f436fc37683a1de40
+  digest: sha256:54a1dff435c2b3aee11696307c732389cd8e3b024449653e1ba5afd5f4d0638f
