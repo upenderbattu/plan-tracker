@@ -349,9 +349,13 @@ function saveShop(st) { try { localStorage.setItem(SHOP_KEY, JSON.stringify(st))
 function shopList(start) {
   const need = {}, other = [], doses = {};
   const use = (id, q) => { for (const [item, a] of SHOP.uses[id]) need[item] = (need[item] || 0) + a * q; };
+  // Today counts only what is still to come: not logged yet and not more than
+  // 90 minutes past (the Plan tab's "Missed?" rule).
+  const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
   for (let i = 0; i < 7; i++) {
     const d = addDays(start, i);
     for (const x of planItems(d)) {
+      if (d === today() && (mins(x.t) < nowM - 90 || (S.days[d] && itemDone(S.days[d], x)))) continue;
       if (x.meal && x.changed) {
         for (const it of x.changed.items) {
           const f = it.food && F[it.food];
@@ -397,7 +401,7 @@ function viewShop() {
     other.map((o, i) => row('o:' + o.d + ':' + i, o.name, dl(o.d, {weekday:'short', month:'short', day:'numeric'}))).join('') + `</div>`;
   if (Object.keys(doses).length) h += `<div class="card plan"><strong>Supplements (doses this week)</strong>` +
     Object.entries(doses).map(([l, n]) => row('s:' + l, l, n + ' dose' + (n === 1 ? '' : 's'))).join('') + `</div>`;
-  h += `<div class="mute small" style="margin:0 4px 12px">From the plan for these 7 days, including swaps and Claude's changes. Rice and dal are dry weight. Tick what you have or bought; ticks stay on this device.</div>`;
+  h += `<div class="mute small" style="margin:0 4px 12px">From the plan for these 7 days, including swaps and Claude's changes; for today, only what is still to come. Rice and dal are dry weight. Tick what you have or bought; ticks stay on this device.</div>`;
   return h;
 }
 
