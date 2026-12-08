@@ -15,3 +15,44 @@ resource "cloudflare_dns_record" "app" {
   proxied = false
   comment = "plan-tracker on k3s (Oracle); managed by Terraform in infra/oci/prod"
 }
+
+# Portfolio: upenderbattu.com and www on GitHub Pages (repo
+# upenderbattu/upenderbattu.github.io), off the cluster so drills never take it
+# down. Addresses from GitHub's docs on custom apex domains. DNS only, so GitHub
+# can issue the HTTPS certificate.
+locals {
+  github_pages_a    = ["185.199.108.153", "185.199.109.153", "185.199.110.153", "185.199.111.153"]
+  github_pages_aaaa = ["2606:50c0:8000::153", "2606:50c0:8001::153", "2606:50c0:8002::153", "2606:50c0:8003::153"]
+}
+
+resource "cloudflare_dns_record" "portfolio_a" {
+  for_each = toset(local.github_pages_a)
+  zone_id  = data.cloudflare_zone.main.zone_id
+  name     = var.zone_name
+  type     = "A"
+  content  = each.value
+  ttl      = 300
+  proxied  = false
+  comment  = "portfolio on GitHub Pages; managed by Terraform in infra/oci/prod"
+}
+
+resource "cloudflare_dns_record" "portfolio_aaaa" {
+  for_each = toset(local.github_pages_aaaa)
+  zone_id  = data.cloudflare_zone.main.zone_id
+  name     = var.zone_name
+  type     = "AAAA"
+  content  = each.value
+  ttl      = 300
+  proxied  = false
+  comment  = "portfolio on GitHub Pages; managed by Terraform in infra/oci/prod"
+}
+
+resource "cloudflare_dns_record" "portfolio_www" {
+  zone_id = data.cloudflare_zone.main.zone_id
+  name    = "www.${var.zone_name}"
+  type    = "CNAME"
+  content = "upenderbattu.github.io"
+  ttl     = 300
+  proxied = false
+  comment = "portfolio on GitHub Pages; managed by Terraform in infra/oci/prod"
+}

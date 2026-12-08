@@ -35,7 +35,7 @@ Addresses on the domain:
 
 | Address | Serves | Hosted on |
 | --- | --- | --- |
-| `upenderbattu.com` | Portfolio | Cloudflare Pages (free), so drills on the cluster never take it down |
+| `upenderbattu.com` | Portfolio | GitHub Pages (free; repo `upenderbattu.github.io`), so drills on the cluster never take it down |
 | `plan.upenderbattu.com` | Plan tracker and the trainee link | k3s on Oracle |
 | `status.upenderbattu.com` | Public uptime/SLO page (step 4) | External uptime service |
 | Grafana, Argo CD | Not public | Tailscale only |
@@ -111,6 +111,9 @@ Also added: `helm lint` + kubeconform on the rendered chart in Manifests CI, Dep
 - **Interview topics:** GitOps release flow, image provenance and pinning by digest, supply-chain scanning, rollback strategy.
 
 ## Side task: portfolio site (1 session, any time)
+
+**Done 2026-12-07.** https://upenderbattu.com, one hand-written page in the public repo `upenderbattu/upenderbattu.github.io`, served by GitHub Pages (instead of Cloudflare Pages: no extra account or token). Apex A/AAAA and `www` CNAME in `infra/oci/prod/dns.tf`.
+
 
 - One-page static site at `upenderbattu.com` built from your GitHub profile README (summary, projects, articles), in its own repo, deployed to Cloudflare Pages on every push.
 - Links to the projects and write-ups, not to the tracker app itself.
