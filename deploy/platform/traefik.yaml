@@ -1,6 +1,14 @@
 # k3s installs Traefik itself; this adjusts it. externalTrafficPolicy: Local
 # keeps the real client IP (instead of the node's), so the API's login limiter
 # counts each client separately (review issue 1 in docs/ROADMAP.md).
+#
+# externalIPs: plan-prod's Tailscale address. Without it, traffic to that
+# address goes through k3s's ServiceLB pod, which replaces the client IP with
+# its own pod IP, and the Tailscale-only allowlist on the admin UIs
+# (admin-ui.yaml) would refuse everyone. Listed here, kube-proxy handles it like
+# the public address and keeps the client's 100.x IP. Kubernetes marks
+# externalIPs deprecated but still implements it; keep in step with
+# var.admin_tailscale_ip in infra/oci/prod.
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
 metadata:
@@ -11,3 +19,4 @@ spec:
     service:
       spec:
         externalTrafficPolicy: Local
+        externalIPs: [100.67.89.111]
