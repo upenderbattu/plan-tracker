@@ -112,6 +112,17 @@ kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-passwor
 Then open http://localhost:3000 and log in as `admin`. From a terminal (and for
 agents): `ops/query.sh alerts`, `ops/query.sh prom '<PromQL>'`, `ops/query.sh logs '<LogQL>'`.
 
+## Crossplane (step 8)
+
+Crossplane manages the Postgres backup bucket (`deploy/plan-tracker/backup-bucket.yaml`); Terraform keeps the VM, network and IAM. Check it:
+
+```
+kubectl get providers.pkg.crossplane.io
+kubectl -n plan-tracker get buckets.objectstorage.oci.m.upbound.io
+```
+
+Both should be True. The provider signs in with a sealed API key; rotate it with `deploy/scripts/seal-crossplane-oci.sh` (the script says what to run next).
+
 ## Argo CD UI
 
 Not exposed to the internet. Port-forward over Tailscale:

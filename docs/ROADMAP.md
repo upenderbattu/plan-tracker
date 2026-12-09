@@ -192,6 +192,21 @@ Goal: AI helps you coach, and you stay the one who publishes. Nothing the model 
 - **Interview topics:** putting an LLM in production: secrets, cost controls, rate limits, failure modes, human-in-the-loop, structured outputs, evals, observability.
 - **Later, only if you want it:** a weekly review of your own diet log. That would send your health data to the API, so it stays off unless you opt in explicitly.
 
+## Step 8: platform engineering with Crossplane, then Backstage
+
+Goal: cloud resources managed from Git like the app, then a self-service "new instance" path. Terraform keeps the foundation (VM, network, IAM); Crossplane, run by Argo CD, keeps platform resources in line with Git.
+
+- **8a. Crossplane and the backup bucket:** done 2026-12-09.
+  - Crossplane 2.4.4 plus Oracle's own provider (`ghcr.io/oracle/provider-oci-objectstorage:v2.1.0`, Apache 2.0; not Upbound's paid "Official" builds). Apps: `deploy/apps/crossplane*.yaml`, config in `deploy/crossplane/`.
+  - Signs in as machine user `plan-tracker-crossplane` (`infra/oci/prod/crossplane.tf`) with "use buckets" on the backup bucket only: read and update settings, no create, no delete, no object access. Not Instance Principal: on k3s every pod could use the VM's identity, and BUCKET_UPDATE can make a bucket public.
+  - Its API key is made in memory and sealed by `deploy/scripts/seal-crossplane-oci.sh`; only the public key is in Git and Terraform. Rotate: run the script, `scripts/tf.sh apply`, commit, delete the old key.
+  - Handover: Observe-only first (it read the real bucket), then Terraform let go with a `removed` block (destroy = false), then Crossplane got `[Observe, Update, LateInitialize]` (`deploy/plan-tracker/backup-bucket.yaml`). Postgres archiving checked fine after.
+  - Stays in Terraform: the 60-day lifecycle rule (setting it needs object delete permission), the backup user and all IAM.
+- **8b. Drift drill (needs your yes):** change the bucket by hand (e.g. turn on object events in the console) and time how long Crossplane takes to put it back; postmortem-style note.
+- **8c. Composition:** an XRD `PlanTrackerInstance` that makes namespace, database, backup bucket, DNS name and Argo app for one more copy of the app (the "one copy per person" answer). Needs more provider permissions, scoped by name pattern.
+- **8d. Backstage, kept small:** catalog for the three repos, TechDocs from `docs/`, Kubernetes and Argo CD plugins, and one template that opens a PR adding a `PlanTrackerInstance` claim.
+- **Interview topics:** foundation vs platform layer, why one owner per resource, adopting existing resources without downtime (observe, then hand over), least privilege for a cloud controller, pod identity on non-managed Kubernetes.
+
 ## Ops agent skills
 
 Runbooks written as Claude Code skills in `.claude/skills/` of this repo, so an agent can carry them out. Each one is written only after doing the task by hand once, so it encodes a procedure that is known to work.
