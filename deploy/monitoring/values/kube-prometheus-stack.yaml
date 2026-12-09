@@ -96,6 +96,9 @@ grafana:
   admin:
     existingSecret: grafana-admin # sealed, random; see deploy/README.md to read it
   persistence: {enabled: false} # dashboards and data sources all come from Git
+  grafana.ini:
+    server:
+      root_url: https://grafana.upenderbattu.com # Tailscale-only, deploy/platform/admin-ui.yaml
   additionalDataSources:
     - name: Loki
       type: loki

@@ -56,3 +56,18 @@ resource "cloudflare_dns_record" "portfolio_www" {
   proxied = false
   comment = "portfolio on GitHub Pages; managed by Terraform in infra/oci/prod"
 }
+
+# Admin UIs (Argo CD, Grafana): the names point at plan-prod's Tailscale
+# address, so they only work from devices on your tailnet. Traefik also refuses
+# any source outside Tailscale (deploy/platform/admin-ui.yaml). A rebuilt VM
+# gets a new Tailscale address: update var.admin_tailscale_ip.
+resource "cloudflare_dns_record" "admin" {
+  for_each = toset(["argocd", "grafana"])
+  zone_id  = data.cloudflare_zone.main.zone_id
+  name     = "${each.key}.${var.zone_name}"
+  type     = "A"
+  content  = var.admin_tailscale_ip
+  ttl      = 300
+  proxied  = false
+  comment  = "Tailscale-only admin UI on plan-prod; managed by Terraform in infra/oci/prod"
+}

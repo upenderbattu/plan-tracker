@@ -73,3 +73,9 @@ variable "crossplane_user_email" {
   type        = string
   default     = null
 }
+
+variable "admin_tailscale_ip" {
+  description = "plan-prod's Tailscale IPv4 (tailscale ip -4 plan-prod); the admin UI names point here."
+  type        = string
+  default     = "100.67.89.111"
+}

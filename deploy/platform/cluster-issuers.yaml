@@ -29,3 +29,25 @@ spec:
       - http01:
           ingress:
             ingressClassName: traefik
+---
+# For names only reachable over Tailscale (argocd., grafana.): Let's Encrypt
+# can't connect to them, so ownership is proved with a DNS TXT record instead.
+# Token: Cloudflare "Zone DNS: Edit" on upenderbattu.com, sealed into
+# cert-manager by deploy/scripts/seal-cloudflare-dns01.sh.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-dns
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-dns-account
+    solvers:
+      - selector:
+          dnsZones: [upenderbattu.com]
+        dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-dns01
+              key: api-token

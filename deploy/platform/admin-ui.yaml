@@ -1,0 +1,68 @@
+# Argo CD and Grafana at their own HTTPS names, for devices on the tailnet only:
+#  1. DNS (infra/oci/prod/dns.tf) points the names at plan-prod's Tailscale IP;
+#  2. this middleware refuses any source outside Tailscale's address ranges,
+#     in case traffic ever reaches Traefik another way (Traefik keeps the real
+#     client IP: externalTrafficPolicy Local, deploy/platform/traefik.yaml);
+#  3. each app still asks for its own password.
+# Certificates: letsencrypt-dns (DNS-01), since Let's Encrypt can't reach them.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: tailnet-only
+  namespace: argocd
+spec:
+  ipAllowList:
+    sourceRange: [100.64.0.0/10, fd7a:115c:a1e0::/48]
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: tailnet-only
+  namespace: monitoring
+spec:
+  ipAllowList:
+    sourceRange: [100.64.0.0/10, fd7a:115c:a1e0::/48]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: argocd
+  namespace: argocd
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-dns
+    traefik.ingress.kubernetes.io/router.middlewares: argocd-tailnet-only@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [argocd.upenderbattu.com]
+      secretName: argocd-ui-tls
+  rules:
+    - host: argocd.upenderbattu.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: argocd-server, port: {name: http}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grafana
+  namespace: monitoring
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-dns
+    traefik.ingress.kubernetes.io/router.middlewares: monitoring-tailnet-only@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [grafana.upenderbattu.com]
+      secretName: grafana-ui-tls
+  rules:
+    - host: grafana.upenderbattu.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: kube-prometheus-stack-grafana, port: {number: 80}}
