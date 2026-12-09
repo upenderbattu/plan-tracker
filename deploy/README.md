@@ -138,10 +138,15 @@ Reachable only from devices on your tailnet; from anywhere else they answer 403:
 - HTTPS from the `letsencrypt-dns` issuer (DNS-01 through Cloudflare, token sealed by
   `scripts/seal-cloudflare-dns01.sh`), since Let's Encrypt can't reach these names.
 
-Argo CD password (until you change it in User Info, then delete that secret):
+Argo CD: the admin password was changed in User Info on 2026-12-09 and lives in
+the password manager; `argocd-initial-admin-secret` was deleted. If it is lost, reset
+it with `argocd account update-password` from a port-forward, or by clearing
+`admin.password` in the `argocd-secret` Secret and restarting `argocd-server`.
+
+Grafana password (sealed secret `grafana-admin`; change it by re-sealing, not in the UI):
 
 ```
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d | pbcopy
+kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d | pbcopy
 ```
 
 If the VM is rebuilt its Tailscale IP changes: update `admin_tailscale_ip` in
