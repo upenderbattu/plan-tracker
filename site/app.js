@@ -150,9 +150,9 @@ async function sync() {
   if (changed || Y.status !== before || ui.tab === 'settings') render();
   if (syncAgain) { syncAgain = false; scheduleSync(500); }
 }
-const ui = {tab:'plan', date:today(), pick:null, msg:''};
+const ui = {tab:'plan', date:today(), pick:null, mark:null, msg:''};
 
-const blank = () => ({entries:[], supps:{}, water:0, weight:'', waist:'', train:'', notes:''});
+const blank = () => ({entries:[], supps:{}, water:0, weight:'', waist:'', train:'', notes:'', marks:{}});
 const getDay = d => S.days[d] || blank();
 const edit = (d, fn) => { if (!S.days[d]) S.days[d] = blank(); fn(S.days[d]); save(); };
 
@@ -233,6 +233,20 @@ function planItems(d) {
 }
 
 const mealName = id => MEALS.find(x => x.id === id).name;
+
+// Marks: a plan step marked missed or partly done, with a note on why, in
+// day.marks[itemId] = {s:'missed'|'partly'|'', n:note}. Claude reads them
+// through get_week_review (api/review.go) to plan around what keeps slipping.
+const MARK_LABEL = {missed:'Missed', partly:'Partly'};
+const markOf = (day, id) => { const m = day.marks && day.marks[id]; return m && (m.s || m.n) ? m : null; };
+function setMark(d, id, fn) {
+  edit(d, day => {
+    day.marks = day.marks || {};
+    const m = Object.assign({s:'', n:''}, day.marks[id]);
+    fn(m);
+    if (m.s || m.n) day.marks[id] = m; else delete day.marks[id];
+  });
+}
 function itemDone(day, x) {
   if (x.info) return false;
   if (x.meal && !day.entries.some(e => e.meal === mealName(x.meal))) return false;
@@ -256,6 +270,7 @@ function togglePlanItem(itemId) {
   if (!x || x.info) return;
   const done = itemDone(getDay(ui.date), x);
   edit(ui.date, d => {
+    if (!done && d.marks && d.marks[itemId] && d.marks[itemId].s === 'missed') d.marks[itemId].s = '';
     if (x.supps) for (const s of x.supps) setSupp(d, s, !done);
     if (x.water) d.water = Math.max(0, d.water + (done ? -x.water : x.water));
     if (x.train) d.train = done ? '' : x.train;
@@ -288,6 +303,7 @@ function askClaude(d) {
     ['Veg day', `Using Plan Tracker: no non-veg on ${day}. Change the meals on my plan that have meat, fish or eggs, and keep protein close to my target.`],
     ['Swap a meal', `Using Plan Tracker: show my plan for ${day} and suggest a swap for one meal. Ask me which meal before changing anything.`],
     ['How am I doing?', `Using Plan Tracker: compare what I logged on ${day} with my plan and targets. What should I eat for the rest of the day?`],
+    ['Weekly review', `Using Plan Tracker: run get_week_review for the 7 days up to ${day}. Summarize what I ate as planned, what I missed or only partly did and my notes on why, and spot patterns. Then suggest changes to my plan for the next 7 days that I can actually stick to. Ask me before changing anything.`],
   ];
   const chat = claudeChat();
   const link = q => chat ? `href="${esc(chat)}" data-act="askc" data-q="${esc(q)}"` : `href="https://claude.ai/new?q=${encodeURIComponent(q)}"`;
@@ -302,34 +318,45 @@ function viewPlan() {
   const items = planItems(d);
   const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
   // "Next" = the first trackable item not done yet that isn't more than 90 min overdue.
-  const next = isToday ? items.find(x => !x.info && !itemDone(day, x) && mins(x.t) >= nowM - 90) : null;
+  const missed = x => { const m = markOf(day, x.id); return !!m && m.s === 'missed'; };
+  const next = isToday ? items.find(x => !x.info && !itemDone(day, x) && !missed(x) && mins(x.t) >= nowM - 90) : null;
   const trackable = items.filter(x => !x.info), doneN = trackable.filter(x => itemDone(day, x)).length;
+  const missedN = trackable.filter(x => !itemDone(day, x) && missed(x)).length;
   const t = totals(day), kt = kcalTarget(day);
   const label = (isToday ? 'Today, ' : '') + parse(d).toLocaleDateString('en-US', {weekday:'long', month:'short', day:'numeric'});
   let h = `<div class="row between" style="margin-bottom:10px"><button data-act="day" data-n="-1" aria-label="Previous day">‹</button><strong>${esc(label)}</strong><button data-act="day" data-n="1" aria-label="Next day">›</button></div>`;
-  h += `<div class="card"><div class="row between"><div><div class="mute small">${esc(w.train)}${w.rest ? ' · rest-day calories' : ''}</div><strong>${doneN} of ${trackable.length} done</strong></div><div style="text-align:right"><strong>${fmt(t.k)} / ${fmt(kt)} kcal</strong><div class="mute small">${fmt(t.p)} / ${fmt(S.settings.p)} g protein</div></div></div>`;
+  h += `<div class="card"><div class="row between"><div><div class="mute small">${esc(w.train)}${w.rest ? ' · rest-day calories' : ''}</div><strong>${doneN} of ${trackable.length} done${missedN ? `, ${missedN} missed` : ''}</strong></div><div style="text-align:right"><strong>${fmt(t.k)} / ${fmt(kt)} kcal</strong><div class="mute small">${fmt(t.p)} / ${fmt(S.settings.p)} g protein</div></div></div>`;
   h += `<div class="bar" style="margin-top:10px"><i style="width:${Math.round(doneN / trackable.length * 100)}%"></i></div></div>`;
   h += askClaude(d);
   h += `<div class="chips" style="margin:-4px 0 12px"><button class="chip" data-act="tab" data-id="shop">Shopping list (7 days)</button></div>`;
   h += `<div class="card plan">`;
   for (const x of items) {
-    const done = itemDone(day, x), isNext = next && next.id === x.id;
-    const late = isToday && !x.info && !done && !isNext && mins(x.t) < nowM - 90;
-    h += `<div class="pi${done ? ' done' : ''}${isNext ? ' next' : ''}${x.info ? ' info' : ''}">
+    const done = itemDone(day, x), isNext = next && next.id === x.id, mk = x.info ? null : markOf(day, x.id);
+    const shown = mk && mk.s && !(done && mk.s === 'missed') ? mk.s : '';
+    const late = isToday && !x.info && !done && !shown && !isNext && mins(x.t) < nowM - 90;
+    h += `<div class="pi${done ? ' done' : ''}${shown === 'missed' ? ' skip' : ''}${isNext ? ' next' : ''}${x.info ? ' info' : ''}">
       <div class="pt">${clock(x.t)}</div>
-      <div class="grow"><div class="ptitle">${esc(x.title)}${x.changed && x.changed.by === 'claude' ? ' <span class="tag">by Claude</span>' : ''}${isNext ? ' <span class="tag">Next</span>' : ''}${late ? ' <span class="tag late">Missed?</span>' : ''}</div>
+      <div class="grow"><div class="ptitle">${esc(x.title)}${x.changed && x.changed.by === 'claude' ? ' <span class="tag">by Claude</span>' : ''}${isNext ? ' <span class="tag">Next</span>' : ''}${shown ? ` <span class="tag ${shown}">${MARK_LABEL[shown]}</span>` : ''}${late ? ` <button class="tag late" data-act="mark" data-id="${x.id}">Missed?</button>` : ''}</div>
       <div class="small mute">${esc(x.detail)}</div>`;
+    if (mk && mk.n && ui.mark !== x.id) h += `<div class="mnote small">“${esc(mk.n)}”</div>`;
     if (x.weight) h += `<div class="row" style="margin-top:6px"><input id="f-weight" data-field="weight" inputmode="decimal" placeholder="Weight kg" value="${esc(day.weight)}" style="max-width:130px"></div>`;
     if (x.choice && ui.pick === 'plan-' + x.meal) {
       const m = MEALS.find(q => q.id === x.meal);
       h += `<div class="chips">` + m.choices.map(c => `<button class="chip" data-act="addmeal" data-id="${m.id}" data-choice="${c}" data-plan="1">${esc(F[c].n)}</button>`).join('') + `<button class="chip" data-act="pick" data-id="">Cancel</button></div>`;
     } else if (x.choice && !done) h += `<button class="x small" style="font-size:13px;padding:4px 0" data-act="pick" data-id="plan-${x.meal}">Swap protein</button>`;
     else if (x.changed && !done) h += `<button class="x small" style="font-size:13px;padding:4px 0" data-act="unplan" data-id="${x.meal}">Back to plan</button>`;
+    if (!x.info && ui.mark === x.id) {
+      const cur = mk ? mk.s : '';
+      h += `<div class="chips">` + (done ? [] : ['missed']).concat(['partly']).map(st =>
+        `<button class="chip${cur === st ? ' primary' : ''}" data-act="markset" data-id="${x.id}" data-s="${st}" aria-pressed="${cur === st}">${MARK_LABEL[st]}</button>`).join('') +
+        `<button class="chip" data-act="mark" data-id="">Done</button></div>` +
+        `<input class="mnote-in" id="mn-${x.id}" data-marknote="${x.id}" maxlength="300" placeholder="Why? (e.g. no time, not hungry, ate out)" value="${esc(mk ? mk.n : '')}">`;
+    } else if (!x.info) h += `<button class="x small mbtn" data-act="mark" data-id="${x.id}">${mk ? 'Edit note' : 'Missed / note'}</button>`;
     h += `</div>`;
     if (!x.info) h += `<button class="tick${done ? ' on' : ''}" data-act="plog" data-id="${x.id}" aria-label="${done ? 'Undo ' : 'Log '}${esc(x.title)}">${done ? '✓' : ''}</button>`;
     h += `</div>`;
   }
-  h += `</div><div class="mute small" style="margin:0 4px 12px">Tap a circle to log everything in that step (meal, supplements, water, training). Tap again to undo. Edit details on the Today tab.</div>`;
+  h += `</div><div class="mute small" style="margin:0 4px 12px">Tap a circle to log everything in that step (meal, supplements, water, training). Tap again to undo. Skipped something or only had part of it? Use “Missed / note” and say why; Claude's weekly review uses it. Edit details on the Today tab.</div>`;
   return h;
 }
 
@@ -568,6 +595,22 @@ function viewWeek() {
     h += `<div class="card"><h2>Waist</h2><strong>${fmt(lastW, 1)} cm</strong> <span class="mute small">(${lastW - first <= 0 ? '' : '+'}${fmt(lastW - first, 1)} cm since ${wst[0]})</span></div>`;
   }
 
+  // missed or partly done steps and notes, last 7 days (from "Missed / note" on the Plan tab)
+  const marked = [];
+  for (const d of lastDays(7, end)) {
+    const day = S.days[d];
+    if (!day || !day.marks) continue;
+    for (const x of planItems(d)) {
+      const m = markOf(day, x.id);
+      if (m) marked.push({d, x, m});
+    }
+  }
+  if (marked.length) {
+    h += `<div class="card"><h2>Missed this week</h2>` + marked.map(({d, x, m}) =>
+      `<div class="entry"><span class="n">${esc(x.title)}${m.s ? ` <span class="tag ${m.s}">${MARK_LABEL[m.s]}</span>` : ''}${m.n ? `<div class="small mute">“${esc(m.n)}”</div>` : ''}</span><span class="mute small">${parse(d).toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'})}</span></div>`).join('') +
+      `<div class="mute small" style="margin-top:8px">Plan tab → Ask Claude → Weekly review turns this into next week's plan.</div></div>`;
+  }
+
   h += `<div class="card"><h2>Daily log</h2><table><tr><th>Date</th><th>kcal</th><th>P g</th><th>Sat g</th><th>kg</th></tr>`;
   const list = lastDays(14, end).reverse();
   for (const d of list) {
@@ -715,7 +758,7 @@ function render() {
   let body = ui.tab === 'plan' ? viewPlan() : ui.tab === 'today' ? viewToday() : ui.tab === 'week' ? viewWeek() : ui.tab === 'coach' ? viewCoach() : ui.tab === 'shop' ? viewShop() : viewSettings();
   app.innerHTML = body + `<nav><button data-act="tab" data-id="plan" class="${ui.tab === 'plan' || ui.tab === 'shop' ? 'on' : ''}">Plan</button><button data-act="tab" data-id="today" class="${ui.tab === 'today' ? 'on' : ''}">Today</button><button data-act="tab" data-id="week" class="${ui.tab === 'week' ? 'on' : ''}">Progress</button><button data-act="tab" data-id="coach" class="${ui.tab === 'coach' ? 'on' : ''}">Coach</button><button data-act="tab" data-id="settings" class="${ui.tab === 'settings' ? 'on' : ''}">Settings</button></nav>`;
   window.scrollTo(0, scroll);
-  if (keep && keep.startsWith('qa-')) { const el = document.getElementById(keep); if (el) el.focus(); }
+  if (keep && (keep.startsWith('qa-') || keep.startsWith('mn-'))) { const el = document.getElementById(keep); if (el) el.focus(); }
 }
 
 /* ---------- actions ---------- */
@@ -733,8 +776,8 @@ function onClick(ev) {
   if (!el) return;
   const act = el.dataset.act, id = el.dataset.id, n = el.dataset.n;
   if (COACH_ACTS.has(act)) { coachAction(act, id); return; }
-  if (act === 'tab') { ui.tab = id; ui.pick = null; render(); window.scrollTo(0, 0); }
-  else if (act === 'day') { ui.date = addDays(ui.date, Number(n)); ui.pick = null; render(); }
+  if (act === 'tab') { ui.tab = id; ui.pick = null; ui.mark = null; render(); window.scrollTo(0, 0); }
+  else if (act === 'day') { ui.date = addDays(ui.date, Number(n)); ui.pick = null; ui.mark = null; render(); }
   else if (act === 'water') { edit(ui.date, d => { d.water = Math.max(0, d.water + Number(n)); }); render(); }
   else if (act === 'pick') { ui.pick = id || null; render(); }
   else if (act === 'addmeal') {
@@ -743,6 +786,15 @@ function onClick(ev) {
     ui.pick = null; addFoods(ids, m.name); render();
   }
   else if (act === 'plog') { togglePlanItem(id); render(); }
+  else if (act === 'mark') {
+    if (!id) { const inp = document.querySelector('[data-marknote]'); if (inp) setMark(ui.date, inp.dataset.marknote, m => { m.n = inp.value.trim().slice(0, 300); }); }
+    ui.mark = id || null; render();
+    const inp = id && document.getElementById('mn-' + id); if (inp) inp.focus();
+  }
+  else if (act === 'markset') {
+    const inp = document.getElementById('mn-' + id), note = inp ? inp.value.trim().slice(0, 300) : null;
+    setMark(ui.date, id, m => { m.s = m.s === el.dataset.s ? '' : el.dataset.s; if (note !== null) m.n = note; }); render();
+  }
   else if (act === 'shopweek') { const st = shopState(); st.start = Number(n) ? addDays(st.start, Number(n)) : today(); st.have = {}; saveShop(st); render(); }
   else if (act === 'shophave') { const st = shopState(); st.have[id] = !st.have[id]; saveShop(st); render(); }
   else if (act === 'shopcopy') {
@@ -780,7 +832,10 @@ function onClick(ev) {
 
 function onChange(ev) {
   const el = ev.target;
-  if (el.dataset.act === 'supp') {
+  if (el.dataset.marknote) {
+    const id = el.dataset.marknote, v = el.value.trim().slice(0, 300);
+    setMark(ui.date, id, m => { m.n = v; });
+  } else if (el.dataset.act === 'supp') {
     const id = el.dataset.id, on = el.checked;
     edit(ui.date, d => setSupp(d, id, on));
     render();

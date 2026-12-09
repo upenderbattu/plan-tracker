@@ -102,7 +102,7 @@ const mcpInstructions = `Plan Tracker: Upen's diet plan and food log (times are 
 	`(list_foods marks them non_veg); dairy, whey and plant foods are veg. ` +
 	`Try to keep the day's protein near the target ` +
 	`(get_targets). Changes show up in the app's Plan tab; reset_meal undoes one. ` +
-	`You cannot log meals as eaten: Upen does that in the app.`
+	`You cannot log meals as eaten: Upen does that in the app. ` + weekReviewHint
 
 func (a *App) newMCPServer() *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "plan-tracker", Version: "1.0.0"},
@@ -115,7 +115,7 @@ func (a *App) newMCPServer() *mcp.Server {
 		tool(a, "get_day_plan", a.toolDayPlan))
 	mcp.AddTool(s, &mcp.Tool{Name: "get_day_log", Annotations: readOnly,
 		Description: "What Upen logged for one day in the app: foods eaten with macros, totals, " +
-			"supplements taken, water, weight, waist, training and notes."},
+			"supplements taken, water, weight, waist, training, notes and plan steps marked missed or partly (with why)."},
 		tool(a, "get_day_log", a.toolDayLog))
 	mcp.AddTool(s, &mcp.Tool{Name: "get_targets", Annotations: readOnly,
 		Description: "Upen's daily targets (kcal, protein, carbs, fat, saturated fat, fiber, water) " +
@@ -125,6 +125,12 @@ func (a *App) newMCPServer() *mcp.Server {
 		Description: "The app's food table (food_id, portion, macros per serving) and, per meal, " +
 			"the base foods and the planned protein swaps."},
 		tool(a, "list_foods", a.toolFoods))
+	mcp.AddTool(s, &mcp.Tool{Name: "get_week_review", Annotations: readOnly,
+		Description: "Seven days ending on date (default today): per day each meal as eaten, partly, " +
+			"missed or not_logged with Upen's note on why, other missed steps, supplements not taken, " +
+			"logged vs planned totals, plus how often each step was missed and the targets. " +
+			"Use it to summarize the week and plan the next one."},
+		tool(a, "get_week_review", a.toolWeekReview))
 	mcp.AddTool(s, &mcp.Tool{Name: "set_meal",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
 		Description: "Replace one meal of one day's plan (yesterday to 7 days ahead) with the given foods. " +
@@ -224,6 +230,7 @@ type DayLogOut struct {
 	Training     string     `json:"training,omitempty"`
 	Notes        string     `json:"notes,omitempty"`
 	ChangedMeals []string   `json:"changed_meals"` // meals whose plan was changed for this day
+	Marks        []MarkOut  `json:"marked_steps"`  // steps marked missed or partly, or with a note
 }
 
 // appDay is the app's day object (blank() in app.js).
@@ -238,12 +245,13 @@ type appDay struct {
 		S    float64 `json:"s"`
 		Fi   float64 `json:"fi"`
 	} `json:"entries"`
-	Supps  map[string]bool `json:"supps"`
-	Water  float64         `json:"water"`
-	Weight any             `json:"weight"`
-	Waist  any             `json:"waist"`
-	Train  string          `json:"train"`
-	Notes  string          `json:"notes"`
+	Supps  map[string]bool     `json:"supps"`
+	Water  float64             `json:"water"`
+	Weight any                 `json:"weight"`
+	Waist  any                 `json:"waist"`
+	Train  string              `json:"train"`
+	Notes  string              `json:"notes"`
+	Marks  map[string]itemMark `json:"marks"`
 }
 
 func str(v any) string {
@@ -262,7 +270,7 @@ func (a *App) toolDayLog(ctx context.Context, in dateArg) (DayLogOut, error) {
 	if err != nil {
 		return DayLogOut{}, err
 	}
-	out := DayLogOut{Date: t.Format(dateLayout), Entries: []LogEntry{}, Supplements: []string{}, ChangedMeals: []string{}}
+	out := DayLogOut{Date: t.Format(dateLayout), Entries: []LogEntry{}, Supplements: []string{}, ChangedMeals: []string{}, Marks: []MarkOut{}}
 	for meal, c := range changes {
 		var ch planChange
 		if json.Unmarshal(c, &ch) == nil && len(ch.Items) > 0 {
@@ -289,6 +297,7 @@ func (a *App) toolDayLog(ctx context.Context, in dateArg) (DayLogOut, error) {
 		}
 	}
 	out.Logged = len(d.Entries) > 0
+	out.Marks = marksOut(d.Marks)
 	out.WaterLiters, out.Weight, out.Waist, out.Training, out.Notes = d.Water, str(d.Weight), str(d.Waist), d.Train, d.Notes
 	return out, nil
 }

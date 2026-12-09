@@ -95,7 +95,7 @@ func TestMCPListsTools(t *testing.T) {
 	for _, tl := range out["result"].(map[string]any)["tools"].([]any) {
 		names[tl.(map[string]any)["name"].(string)] = true
 	}
-	for _, n := range []string{"get_day_plan", "get_day_log", "get_targets", "list_foods", "set_meal", "reset_meal"} {
+	for _, n := range []string{"get_day_plan", "get_day_log", "get_targets", "list_foods", "set_meal", "reset_meal", "get_week_review"} {
 		if !names[n] {
 			t.Errorf("missing tool %s (have %v)", n, names)
 		}
@@ -242,5 +242,53 @@ func TestNoOAuthDiscovery(t *testing.T) {
 		if code := e.do("GET", p, "", nil); code != 404 {
 			t.Errorf("GET %s = %d, want 404", p, code)
 		}
+	}
+}
+
+func TestMCPWeekReview(t *testing.T) {
+	e := setup(t)
+	e.login()
+	// Dec 3: breakfast logged; lunch marked missed with a note; dinner logged but marked partly; psyllium noted.
+	day := `{"entries":[{"meal":"Breakfast","name":"Oats","k":300,"p":10},{"meal":"Dinner","name":"Trout","k":250,"p":30}],"supps":{},` +
+		`"marks":{"lunch":{"s":"missed","n":"stuck in meetings"},"dinner":{"s":"partly","n":"not hungry"},"psy1":{"s":"","n":"forgot bottle"},"bf":{"s":"bogus","n":""}}}`
+	e.do("POST", "/api/sync", `{"cursor":0,"days":[{"date":"2026-12-03","data":`+day+`,"updatedAt":"2026-12-03T14:00:00Z"}]}`, nil)
+
+	r, errText := e.tool("get_week_review", map[string]any{})
+	if errText != "" {
+		t.Fatal(errText)
+	}
+	days := r["days"].([]any)
+	if len(days) != 7 || r["from"] != "2026-11-27" || r["to"] != "2026-12-03" {
+		t.Fatalf("range = %v..%v, %d days", r["from"], r["to"], len(days))
+	}
+	last := days[6].(map[string]any)
+	status := map[string]string{}
+	for _, m := range last["meals"].([]any) {
+		m := m.(map[string]any)
+		note, _ := m["note"].(string)
+		status[m["meal"].(string)] = m["status"].(string) + "|" + note
+	}
+	want := map[string]string{"Breakfast": "eaten|", "Lunch": "missed|stuck in meetings", "Dinner": "partly|not hungry", "Golden milk": "not_logged|"}
+	for k, v := range want {
+		if status[k] != v {
+			t.Errorf("%s = %q, want %q (all: %v)", k, status[k], v, status)
+		}
+	}
+	other := last["other_marks"].([]any)
+	if len(other) != 1 || other[0].(map[string]any)["note"] != "forgot bottle" {
+		t.Errorf("other_marks = %v", other)
+	}
+	if c := r["missed_or_partly_counts"].(map[string]any); c["Lunch"] != 1.0 || c["Dinner"] != 1.0 || len(c) != 2 {
+		t.Errorf("counts = %v", c)
+	}
+	if len(last["supplements_not_taken"].([]any)) == 0 {
+		t.Error("supplements_not_taken empty on a logged day with no supplements")
+	}
+	if _, errText := e.tool("get_week_review", map[string]any{"date": "2026-12-04"}); errText == "" {
+		t.Error("get_week_review accepted a future end date")
+	}
+	log, _ := e.tool("get_day_log", map[string]any{})
+	if len(log["marked_steps"].([]any)) != 3 {
+		t.Errorf("get_day_log marked_steps = %v", log["marked_steps"])
 	}
 }
