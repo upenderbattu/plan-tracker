@@ -6,11 +6,16 @@ locals {
   pg_backup_bucket = "plan-tracker-pg-backups"
 }
 
-resource "oci_objectstorage_bucket" "pg_backups" {
-  compartment_id = local.compartment_id
-  namespace      = data.oci_objectstorage_namespace.ns.namespace
-  name           = local.pg_backup_bucket
-  access_type    = "NoPublicAccess"
+# The bucket itself is managed by Crossplane since 2026-12-09
+# (deploy/plan-tracker/backup-bucket.yaml). Terraform created it, then let go
+# of it without deleting it. Everything around it stays here: the lifecycle
+# safety net (it needs object permissions Crossplane must not have), the
+# backup user and its key, and Crossplane's own user (crossplane.tf).
+removed {
+  from = oci_objectstorage_bucket.pg_backups
+  lifecycle {
+    destroy = false
+  }
 }
 
 # Barman deletes backups past the 14-day retention itself; this is a safety net
@@ -18,7 +23,7 @@ resource "oci_objectstorage_bucket" "pg_backups" {
 resource "oci_objectstorage_object_lifecycle_policy" "pg_backups" {
   depends_on = [oci_identity_policy.objectstorage_lifecycle]
   namespace  = data.oci_objectstorage_namespace.ns.namespace
-  bucket     = oci_objectstorage_bucket.pg_backups.name
+  bucket     = local.pg_backup_bucket
   rules {
     name        = "delete-after-60-days"
     action      = "DELETE"
@@ -56,8 +61,8 @@ resource "oci_identity_policy" "pg_backup" {
   name           = "plan-tracker-pg-backup"
   description    = "Backup user: only the Postgres backup bucket."
   statements = [
-    "Allow group ${oci_identity_group.pg_backup.name} to read buckets in compartment plan-tracker where target.bucket.name = '${oci_objectstorage_bucket.pg_backups.name}'",
-    "Allow group ${oci_identity_group.pg_backup.name} to manage objects in compartment plan-tracker where target.bucket.name = '${oci_objectstorage_bucket.pg_backups.name}'",
+    "Allow group ${oci_identity_group.pg_backup.name} to read buckets in compartment plan-tracker where target.bucket.name = '${local.pg_backup_bucket}'",
+    "Allow group ${oci_identity_group.pg_backup.name} to manage objects in compartment plan-tracker where target.bucket.name = '${local.pg_backup_bucket}'",
   ]
 }
 
@@ -83,7 +88,7 @@ resource "oci_identity_customer_secret_key" "pg_backup" {
 output "pg_backup_s3" {
   description = "Settings for the CloudNativePG ObjectStore (not secret)."
   value = {
-    bucket   = oci_objectstorage_bucket.pg_backups.name
+    bucket   = local.pg_backup_bucket
     endpoint = "https://${data.oci_objectstorage_namespace.ns.namespace}.compat.objectstorage.${var.region}.oraclecloud.com"
   }
 }

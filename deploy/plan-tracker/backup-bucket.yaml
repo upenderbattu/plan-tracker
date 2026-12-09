@@ -1,12 +1,13 @@
-# The Postgres backup bucket (objectstore.yaml writes to it), as a Crossplane
-# resource. Terraform created it (infra/oci/prod/backups.tf).
+# The Postgres backup bucket (objectstore.yaml writes to it), managed by
+# Crossplane. Terraform created it, then handed it over with a `removed`
+# block (infra/oci/prod/backups.tf). Crossplane puts back any setting changed
+# outside Git, e.g. someone making the bucket public in the console.
 #
-# Stage 1, now: Observe only. Crossplane reads the bucket and reports its real
-# settings in status.atProvider; it changes nothing.
-# Stage 2: Terraform lets go of the bucket (a `removed` block) and this gets
-# managementPolicies [Observe, Create, Update, LateInitialize]: Crossplane
-# puts back any setting changed outside Git. Never Delete: removing this file
-# leaves the bucket alone, and the IAM policy has no BUCKET_DELETE anyway.
+# Never Create, never Delete: the bucket exists, and deleting this file leaves
+# it alone. The IAM policy (infra/oci/prod/crossplane.tf) has no BUCKET_DELETE
+# and no object permissions either, so Crossplane can't touch the backups.
+# The 60-day lifecycle safety net stays in Terraform: setting one needs object
+# delete permission, which Crossplane must not have.
 apiVersion: objectstorage.oci.m.upbound.io/v1alpha1
 kind: Bucket
 metadata:
@@ -15,5 +16,13 @@ metadata:
     # OCI's id for a bucket: n/<object storage namespace>/b/<bucket name>
     crossplane.io/external-name: n/idnozowvbe8b/b/plan-tracker-pg-backups
 spec:
-  managementPolicies: [Observe]
-  forProvider: {}
+  managementPolicies: [Observe, Update, LateInitialize]
+  forProvider:
+    compartmentId: ocid1.compartment.oc1..aaaaaaaamu7ualgdm2f5sadvkrxic5w437wgewxycowjkb2rsk6gxecfhdyq
+    namespace: idnozowvbe8b
+    name: plan-tracker-pg-backups
+    accessType: NoPublicAccess
+    storageTier: Standard
+    versioning: Disabled
+    autoTiering: Disabled
+    objectEventsEnabled: false
