@@ -102,15 +102,14 @@ Healthchecks.io every minute, and Healthchecks alerts the same topic if the ping
 stop (server, Prometheus or Alertmanager down). Set or change both with
 `deploy/scripts/seal-alert-urls.sh` (keep the topic with `NTFY_TOPIC=...`).
 
-Grafana (dashboard "Plan tracker SLOs"), over Tailscale:
+Grafana (dashboard "Plan tracker SLOs"): https://grafana.upenderbattu.com, user
+`admin`. Works only from devices on your tailnet (see "Admin UIs" below). Password:
 
 ```
-kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80
-kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
+kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d | pbcopy
 ```
 
-Then open http://localhost:3000 and log in as `admin`. From a terminal (and for
-agents): `ops/query.sh alerts`, `ops/query.sh prom '<PromQL>'`, `ops/query.sh logs '<LogQL>'`.
+From a terminal (and for agents): `ops/query.sh alerts`, `ops/query.sh prom '<PromQL>'`, `ops/query.sh logs '<LogQL>'`.
 
 ## Crossplane (step 8)
 
@@ -121,19 +120,32 @@ kubectl get providers.pkg.crossplane.io
 kubectl -n plan-tracker get buckets.objectstorage.oci.m.upbound.io
 ```
 
-Both should be True. The provider signs in with a sealed API key; rotate it with `deploy/scripts/seal-crossplane-oci.sh` (the script says what to run next).
+Both should be True. Drift (a setting changed outside Git) is put back on the
+provider's next poll, about every 10 minutes; it shows as an
+`UpdatedExternalResource` event: `kubectl -n plan-tracker get events
+--field-selector involvedObject.name=pg-backups`. The provider signs in with a sealed API key; rotate it with `deploy/scripts/seal-crossplane-oci.sh` (the script says what to run next).
 
-## Argo CD UI
+## Admin UIs: Argo CD and Grafana
 
-Not exposed to the internet. Port-forward over Tailscale:
+https://argocd.upenderbattu.com (user `admin`) and https://grafana.upenderbattu.com.
+Reachable only from devices on your tailnet; from anywhere else they answer 403:
+
+- DNS points both names at plan-prod's Tailscale IP (`infra/oci/prod/dns.tf`).
+- Traefik refuses sources outside Tailscale's ranges (`platform/admin-ui.yaml`). It
+  sees the real 100.x address because the Tailscale IP is in Traefik's `externalIPs`
+  (`platform/traefik.yaml`); without that, everyone gets 403.
+- Each app asks for its own password.
+- HTTPS from the `letsencrypt-dns` issuer (DNS-01 through Cloudflare, token sealed by
+  `scripts/seal-cloudflare-dns01.sh`), since Let's Encrypt can't reach these names.
+
+Argo CD password (until you change it in User Info, then delete that secret):
 
 ```
-kubectl -n argocd port-forward svc/argocd-server 8080:80
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d | pbcopy
 ```
 
-Then open http://localhost:8080 and log in as `admin`. Change the password and
-delete `argocd-initial-admin-secret` afterwards.
+If the VM is rebuilt its Tailscale IP changes: update `admin_tailscale_ip` in
+`infra/oci/prod/variables.tf` and `externalIPs` in `platform/traefik.yaml`.
 
 ## Tested
 
