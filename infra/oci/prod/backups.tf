@@ -2,10 +2,14 @@
 # that bucket. CloudNativePG's Barman Cloud Plugin writes to it through Oracle's
 # S3-compatible API, using that user's "customer secret key".
 
+locals {
+  pg_backup_bucket = "plan-tracker-pg-backups"
+}
+
 resource "oci_objectstorage_bucket" "pg_backups" {
   compartment_id = local.compartment_id
   namespace      = data.oci_objectstorage_namespace.ns.namespace
-  name           = "plan-tracker-pg-backups"
+  name           = local.pg_backup_bucket
   access_type    = "NoPublicAccess"
 }
 

@@ -67,3 +67,9 @@ variable "backup_user_email" {
   description = "Email for the backup machine user (Oracle identity domains require one). Set in terraform.tfvars."
   type        = string
 }
+
+variable "crossplane_user_email" {
+  description = "Email for the Crossplane machine user. Default: backup_user_email with +crossplane before the @."
+  type        = string
+  default     = null
+}

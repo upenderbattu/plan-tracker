@@ -1,0 +1,14 @@
+# Default credentials for every Oracle managed resource: the plan-tracker-crossplane
+# machine user (infra/oci/prod/crossplane.tf), API key sealed by
+# deploy/scripts/seal-crossplane-oci.sh into oci-creds.sealedsecret.yaml.
+apiVersion: oci.m.upbound.io/v1beta1
+kind: ClusterProviderConfig
+metadata:
+  name: default
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      name: oci-creds
+      namespace: crossplane-system
+      key: credentials

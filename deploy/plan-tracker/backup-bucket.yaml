@@ -1,0 +1,19 @@
+# The Postgres backup bucket (objectstore.yaml writes to it), as a Crossplane
+# resource. Terraform created it (infra/oci/prod/backups.tf).
+#
+# Stage 1, now: Observe only. Crossplane reads the bucket and reports its real
+# settings in status.atProvider; it changes nothing.
+# Stage 2: Terraform lets go of the bucket (a `removed` block) and this gets
+# managementPolicies [Observe, Create, Update, LateInitialize]: Crossplane
+# puts back any setting changed outside Git. Never Delete: removing this file
+# leaves the bucket alone, and the IAM policy has no BUCKET_DELETE anyway.
+apiVersion: objectstorage.oci.m.upbound.io/v1alpha1
+kind: Bucket
+metadata:
+  name: pg-backups
+  annotations:
+    # OCI's id for a bucket: n/<object storage namespace>/b/<bucket name>
+    crossplane.io/external-name: n/idnozowvbe8b/b/plan-tracker-pg-backups
+spec:
+  managementPolicies: [Observe]
+  forProvider: {}
