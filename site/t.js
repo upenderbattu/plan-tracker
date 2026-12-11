@@ -8,6 +8,12 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const nice = (d, opt) => { const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString('en-US', opt || {weekday:'long', month:'short', day:'numeric'}); };
   let state = null;   // last /api/t/today answer
+  let meas = null;    // own measurements, newest first (null = feature off)
+  let measEdit = '';  // date being edited in the measurements form
+  const FIELDS = [['weightKg', 'Weight', 'kg'], ['chestCm', 'Chest', 'cm'], ['waistCm', 'Waist', 'cm'], ['hipsCm', 'Hips', 'cm'], ['armCm', 'Arm', 'cm'], ['thighCm', 'Thigh', 'cm']];
+  const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const num = v => v == null ? '' : String(v);
+  const signed = (x, unit) => (x > 0 ? '+' : x < 0 ? '−' : '±') + Math.abs(Math.round(x * 10) / 10) + ' ' + unit;
   let busy = false;
 
   async function api(method, path, body) {
@@ -90,6 +96,8 @@
          <span class="${t.done ? 'tick' : 'mute'}">${t.done ? '✓' : '–'}</span></div>`).join('') + `</div>`;
     }
 
+    if (meas) h += viewMeasurements();
+
     if (s.history.length) {
       h += `<div class="card"><h2>Your last two weeks</h2>` + s.history.map(d =>
         `<div class="row"><div><div class="small mute">${esc(nice(d.date, {weekday:'short', month:'short', day:'numeric'}))}</div><div>${esc(d.title)}</div>${d.note ? `<div class="note">“${esc(d.note)}”</div>` : ''}</div>
@@ -97,6 +105,56 @@
     }
     h += `<p class="mute small">Add this page to your home screen to check it quickly.</p>`;
     app.innerHTML = h;
+  }
+
+  // Own measurements: private (only you and your coach see them).
+  function viewMeasurements() {
+    const cur = meas.find(m => m.date === measEdit) || {};
+    let h = `<div class="card" id="meas"><h2>My measurements</h2><div class="small mute">Only you and your coach can see these.</div>
+      <label for="m-date">Date</label><input id="m-date" type="date" max="${localToday()}" value="${esc(measEdit || localToday())}">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 10px">` + FIELDS.map(([k, name, unit]) =>
+        `<div><label for="m-${k}">${name} (${unit})</label><input id="m-${k}" inputmode="decimal" value="${esc(num(cur[k]))}"></div>`).join('') +
+      `</div><div class="small mute" style="margin-top:6px">Fill in what you measured; leave the rest empty.</div>
+      <button class="primary full" data-act="msave">Save measurements</button>
+      ${measEdit && meas.some(m => m.date === measEdit) ? `<button class="full" data-act="mdel" style="color:var(--bad)">Delete this day</button>` : ''}
+      <div id="mm" class="msg"></div>`;
+    if (meas.length > 1) {
+      const first = meas[meas.length - 1], parts = [];
+      for (const [k, name, unit] of FIELDS) {
+        const a = meas.slice().reverse().find(m => m[k] != null), b = meas.find(m => m[k] != null);
+        if (a && b && a.date !== b.date) parts.push(`${name} ${signed(b[k] - a[k], unit)}`);
+      }
+      if (parts.length) h += `<div class="small" style="margin-top:12px"><strong>Since ${esc(nice(first.date, {month:'short', day:'numeric'}))}:</strong> ${esc(parts.join(' · '))}</div>`;
+    }
+    if (meas.length) {
+      h += `<div style="overflow-x:auto;margin-top:10px"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr>` +
+        ['Date', 'kg', 'Chest', 'Waist', 'Hips', 'Arm', 'Thigh', ''].map(x => `<th style="text-align:left;padding:4px 6px 4px 0;color:var(--mute);font-weight:600">${x}</th>`).join('') + `</tr>` +
+        meas.map(m => `<tr style="border-top:1px solid var(--line)"><td style="padding:6px 6px 6px 0;white-space:nowrap">${esc(nice(m.date, {month:'short', day:'numeric'}))}</td>` +
+          FIELDS.map(([k]) => `<td style="padding:6px 6px 6px 0">${m[k] == null ? '–' : esc(num(m[k]))}</td>`).join('') +
+          `<td><button class="link" data-act="medit" data-date="${esc(m.date)}">Edit</button></td></tr>`).join('') + `</table></div>`;
+    }
+    return h + `</div>`;
+  }
+
+  async function saveMeasurements() {
+    const date = document.getElementById('m-date').value;
+    const body = {};
+    for (const [k, name] of FIELDS) {
+      const raw = document.getElementById('m-' + k).value.trim().replace(',', '.');
+      if (!raw) continue;
+      const v = Number(raw);
+      if (!Number.isFinite(v)) return showMsg('mm', `${name}: enter a number.`, true);
+      body[k] = v;
+    }
+    if (!date) return showMsg('mm', 'Pick a date.', true);
+    if (!Object.keys(body).length) return showMsg('mm', 'Enter at least one measurement.', true);
+    if (meas.some(m => m.date === date) && date !== measEdit && !confirm(`You already have measurements on ${nice(date, {month:'short', day:'numeric'})}. Replace them?`)) return;
+    let r;
+    try { r = await api('PUT', '/api/t/measurements/' + date, body); } catch (e) { return showMsg('mm', "Can't reach the server. Nothing was saved.", true); }
+    if (r.status === 401) return showLogin('Your session ended. Log in again.');
+    if (!r.ok) return showMsg('mm', errOf(r, 'Could not save.'), true);
+    meas = r.data.measurements; measEdit = '';
+    render(); showMsg('mm', 'Saved.');
   }
 
   async function save(date, done, note) {
@@ -118,6 +176,14 @@
     if (act === 'logout') { await api('POST', '/api/t/logout'); state = null; return showLogin(); }
     if (act === 'toggle') return save(state.date, !state.mine.done, document.getElementById('note').value);
     if (act === 'savenote') return save(state.date, state.mine.done, document.getElementById('note').value);
+    if (act === 'msave') return saveMeasurements();
+    if (act === 'medit') { measEdit = b.dataset.date; render(); document.getElementById('meas').scrollIntoView(); return; }
+    if (act === 'mdel') {
+      if (!confirm(`Delete your measurements on ${nice(measEdit, {month:'short', day:'numeric'})}?`)) return;
+      const r = await api('DELETE', '/api/t/measurements/' + measEdit);
+      if (!r.ok) return showMsg('mm', errOf(r, 'Could not delete.'), true);
+      meas = r.data.measurements; measEdit = ''; render(); return showMsg('mm', 'Deleted.');
+    }
     if (act === 'past') {
       const d = state.history.find(x => x.date === b.dataset.date);
       if (d) return save(d.date, !d.done, d.note);
@@ -129,9 +195,15 @@
     try { r = await api('GET', '/api/t/today'); } catch (e) { return offline(); }
     if (r.status === 401) { state = null; return showLogin(); }
     if (!r.ok) { state = null; app.innerHTML = `<h1>Workout</h1><div class="card">${esc(errOf(r, 'Something went wrong.'))}</div>`; return; }
-    const typing = document.activeElement && document.activeElement.id === 'note';
-    if (typing && state) return;   // don't wipe a note being written
+    const el = document.activeElement;
+    const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
+    if (typing && state) return;   // don't wipe something being typed
     state = r.data;
+    meas = null;
+    if (state.features && state.features.measurements) {
+      const m = await api('GET', '/api/t/measurements').catch(() => null);
+      if (m && m.ok) meas = m.data.measurements;
+    }
     render();
   }
 

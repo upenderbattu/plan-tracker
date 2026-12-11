@@ -56,6 +56,9 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("PATCH /api/trainees/{id}", a.coach(a.patchTrainee))
 	mux.HandleFunc("POST /api/trainees/{id}/invite", a.coach(a.reinvite))
 	mux.HandleFunc("GET /api/done", a.coach(a.coachDone))
+	mux.HandleFunc("GET /api/trainees/{id}/measurements", a.coach(a.coachMeasurements))
+	mux.HandleFunc("PUT /api/trainees/{id}/measurements/{date}", a.coach(a.coachPutMeasurement))
+	mux.HandleFunc("DELETE /api/trainees/{id}/measurements/{date}", a.coach(a.coachDeleteMeasurement))
 
 	// Claude connector (mcp.go): bearer token, not the coach cookie.
 	mcpH := a.mcpHandler()
@@ -85,6 +88,9 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/t/invite", a.acceptInvite)
 	mux.HandleFunc("GET /api/t/today", a.trainee(a.traineeToday))
 	mux.HandleFunc("PUT /api/t/done/{date}", a.trainee(a.traineePutDone))
+	mux.HandleFunc("GET /api/t/measurements", a.trainee(a.withMeasurements(a.traineeMeasurements)))
+	mux.HandleFunc("PUT /api/t/measurements/{date}", a.trainee(a.withMeasurements(a.traineePutMeasurement)))
+	mux.HandleFunc("DELETE /api/t/measurements/{date}", a.trainee(a.withMeasurements(a.traineeDeleteMeasurement)))
 	mux.HandleFunc("GET /t", a.traineeAppPage)
 	mux.HandleFunc("GET /t/invite/{token}", a.traineeAppPage)
 

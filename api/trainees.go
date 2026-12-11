@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -320,17 +321,25 @@ const notAvailable = "trainee accounts are not available yet, ask your coach"
 
 // ---- coach handlers ----
 
+// knownFlags are the flags the Coach tab can switch.
+var knownFlags = []string{flagTrainees, flagMeasurements}
+
 func (a *App) getFlags(w http.ResponseWriter, r *http.Request) {
-	st, err := a.store.FlagState(r.Context(), flagTrainees)
-	if err != nil {
-		a.serverError(w, r, err)
-		return
+	out := map[string]string{}
+	for _, name := range knownFlags {
+		st, err := a.store.FlagState(r.Context(), name)
+		if err != nil {
+			a.serverError(w, r, err)
+			return
+		}
+		out[name] = st
 	}
-	writeJSON(w, http.StatusOK, map[string]string{flagTrainees: st})
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *App) putFlag(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("name") != flagTrainees {
+	name := r.PathValue("name")
+	if !slices.Contains(knownFlags, name) {
 		writeError(w, http.StatusNotFound, "no such flag")
 		return
 	}
@@ -344,12 +353,12 @@ func (a *App) putFlag(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "state must be off, pilot or on")
 		return
 	}
-	if err := a.store.SetFlag(r.Context(), flagTrainees, in.State); err != nil {
+	if err := a.store.SetFlag(r.Context(), name, in.State); err != nil {
 		a.serverError(w, r, err)
 		return
 	}
-	a.log.Info("feature flag changed", "flag", flagTrainees, "state", in.State)
-	writeJSON(w, http.StatusOK, map[string]string{flagTrainees: in.State})
+	a.log.Info("feature flag changed", "flag", name, "state", in.State)
+	writeJSON(w, http.StatusOK, map[string]string{name: in.State})
 }
 
 func (a *App) listTrainees(w http.ResponseWriter, r *http.Request) {
@@ -746,11 +755,17 @@ func (a *App) traineeToday(w http.ResponseWriter, r *http.Request, me *traineeSe
 		history = append(history, historyDay{Date: wd.Date, Title: wd.Title, Done: m.Done, Note: m.Note})
 	}
 	my := mine[today]
+	measOn, err := a.measurementsOn(ctx, me)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name": me.Name, "date": today, "workout": wo,
 		"mine": map[string]any{"done": my.Done, "note": my.Note},
 		"team": members, "history": history,
+		"features": map[string]bool{"measurements": measOn},
 	})
 }
 

@@ -623,9 +623,10 @@ function viewWeek() {
 
 /* ---------- Coach tab: workouts for trainees (needs the API server) ---------- */
 const coach = {status:'unknown', workouts:{}, share:null, editing:null, msg:'', flag:'off', trainees:[], done:[], invite:null,
-  week:null, draft:{}, saving:false};   // week: Monday (YYYY-MM-DD) of the week being planned; draft: typed text by input id
+  week:null, draft:{}, saving:false, mflag:'off', meas:null};   // meas: {id, name, list, edit} while a trainee's measurements are open   // week: Monday (YYYY-MM-DD) of the week being planned; draft: typed text by input id
 const COACH_ACTS = new Set(['wretry', 'wlogin', 'wlogout', 'wedit', 'wcancel', 'wcopy', 'wsave', 'wdel', 'wsharecopy', 'wsharerotate',
-  'wflag', 'wtadd', 'wtinvite', 'wtpilot', 'wtdisable', 'wtcopy', 'wtclose', 'wkopen', 'wkweek', 'wksave', 'wkclose']);
+  'wflag', 'wtadd', 'wtinvite', 'wtpilot', 'wtdisable', 'wtcopy', 'wtclose', 'wkopen', 'wkweek', 'wksave', 'wkclose',
+  'wmflag', 'wmopen', 'wmclose', 'wmsave', 'wmedit', 'wmdel']);
 
 async function api(method, path, body) {
   const opt = {method, headers:{}, credentials:'same-origin'};
@@ -653,6 +654,7 @@ async function coachLoad() {
     for (const w of (list.data && list.data.workouts) || []) coach.workouts[w.date] = w;
     coach.share = share.data && share.data.path;
     coach.flag = (flags.data && flags.data.trainee_accounts) || 'off';
+    coach.mflag = (flags.data && flags.data.measurements) || 'off';
     coach.trainees = (trainees.data && trainees.data.trainees) || [];
     coach.done = (done.data && done.data.done) || [];
     coach.status = 'in';
@@ -703,7 +705,10 @@ function viewTrainees() {
     <div class="small mute" style="margin-bottom:6px">Rollout</div>
     <div class="chips" style="margin-bottom:6px">` + ['off', 'pilot', 'on'].map(st =>
       `<button class="chip${coach.flag === st ? ' primary' : ''}" data-act="wflag" data-id="${st}" aria-pressed="${coach.flag === st}">${FLAG_LABEL[st]}</button>`).join('') +
-    `</div><div class="small mute" style="margin-bottom:10px">${esc(FLAG_HELP[coach.flag])} Trainees log in at <strong>${esc(location.origin)}/t</strong>.</div>`;
+    `</div><div class="small mute" style="margin-bottom:10px">${esc(FLAG_HELP[coach.flag])} Trainees log in at <strong>${esc(location.origin)}/t</strong>.</div>
+    <div class="small mute" style="margin-bottom:6px">Measurements rollout</div><div class="chips" style="margin-bottom:6px">` + ['off', 'pilot', 'on'].map(st =>
+      `<button class="chip${coach.mflag === st ? ' primary' : ''}" data-act="wmflag" data-id="${st}" aria-pressed="${coach.mflag === st}">${FLAG_LABEL[st]}</button>`).join('') +
+    `</div><div class="small mute" style="margin-bottom:10px">Weight and body measurements on the trainee page; each person sees only their own. You can always see and edit everyone's below.</div>`;
   if (coach.invite) {
     h += `<div class="note" style="margin-bottom:10px"><strong>Link for ${esc(coach.invite.name)}</strong>
       <div class="small" style="margin:4px 0 6px">Send it to them yourself. It works once, for 7 days.</div>
@@ -717,10 +722,32 @@ function viewTrainees() {
     h += `<div class="entry" style="display:block"><div class="row between"><span class="n">${esc(t.name)}<br><span class="small mute">${esc(status)}</span></span>
       <button class="chip${t.pilot ? ' primary' : ''}" data-act="wtpilot" data-id="${t.id}" aria-pressed="${t.pilot}">Pilot${t.pilot ? ' ✓' : ''}</button></div>
       <div class="row" style="margin-top:6px">${t.disabled ? '' : `<button class="grow small" data-act="wtinvite" data-id="${t.id}">${t.username ? 'Reset password' : 'New invite link'}</button>`}
+      <button class="grow small" data-act="wmopen" data-id="${t.id}">Measurements</button>
       <button class="grow small" data-act="wtdisable" data-id="${t.id}"${t.disabled ? '' : ' style="color:var(--bad)"'}>${t.disabled ? 'Enable' : 'Disable'}</button></div></div>`;
   }
+  return h + `</div>` + (coach.meas ? viewCoachMeasurements() : '');
+}
+
+const MFIELDS = [['weightKg', 'Weight', 'kg'], ['chestCm', 'Chest', 'cm'], ['waistCm', 'Waist', 'cm'], ['hipsCm', 'Hips', 'cm'], ['armCm', 'Arm', 'cm'], ['thighCm', 'Thigh', 'cm']];
+
+// One trainee's measurements: add or fix an entry, see the history.
+function viewCoachMeasurements() {
+  const m = coach.meas, cur = m.list.find(x => x.date === m.edit) || {};
+  const fmtD = d => parse(d).toLocaleDateString('en-US', {month:'short', day:'numeric', year:'2-digit'});
+  let h = `<div class="card" id="cm-card"><div class="row between"><h2 style="margin:0">Measurements · ${esc(m.name)}</h2><button data-act="wmclose">Close</button></div>
+    <label for="cm-date">Date</label><input id="cm-date" type="date" max="${today()}" value="${esc(wkVal('cm-date', m.edit || today()))}">
+    <div class="grid2" style="display:grid;grid-template-columns:1fr 1fr;gap:0 10px">` + MFIELDS.map(([k, name, unit]) =>
+      `<div><label for="cm-${k}">${name} (${unit})</label><input id="cm-${k}" inputmode="decimal" value="${esc(wkVal('cm-' + k, cur[k] == null ? '' : String(cur[k])))}"></div>`).join('') +
+    `</div>${coach.msg ? `<div class="note" style="margin-top:10px">${esc(coach.msg)}</div>` : ''}<div class="row" style="margin-top:10px"><button class="primary grow" data-act="wmsave">Save</button>${m.edit && m.list.some(x => x.date === m.edit) ? `<button class="grow" style="color:var(--bad)" data-act="wmdel">Delete day</button>` : ''}</div>`;
+  if (!m.list.length) h += `<div class="small mute" style="margin-top:10px">No measurements yet.</div>`;
+  else h += `<div style="overflow-x:auto;margin-top:10px"><table><tr><th>Date</th><th>kg</th><th>Chest</th><th>Waist</th><th>Hips</th><th>Arm</th><th>Thigh</th><th></th></tr>` +
+    m.list.map(x => `<tr><td style="white-space:nowrap">${esc(fmtD(x.date))}${x.enteredBy === 'coach' ? ' <span class="small mute">(you)</span>' : ''}</td>` +
+      MFIELDS.map(([k]) => `<td>${x[k] == null ? '–' : esc(String(x[k]))}</td>`).join('') +
+      `<td><button class="x small" data-act="wmedit" data-id="${esc(x.date)}">Edit</button></td></tr>`).join('') + `</table></div>`;
   return h + `</div>`;
 }
+
+function clearMeasDraft() { for (const k of Object.keys(coach.draft)) if (k.startsWith('cm-')) delete coach.draft[k]; }
 
 // Week planner: Monday to Sunday on one screen, saved with one tap. Past
 // days are shown but not editable. Typed text lives in coach.draft, so a
@@ -879,6 +906,47 @@ async function coachAction(act, id) {
     return render();
   }
   if (act === 'wtclose') { coach.invite = null; return render(); }
+  if (act === 'wmflag') {
+    if (id === coach.mflag) return;
+    const r = await api('PUT', '/api/flags/measurements', {state:id});
+    if (r.status === 401) { coach.status = 'login'; return render(); }
+    if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not change the rollout.'; return render(); }
+    coach.mflag = id; coach.msg = `Measurements: ${FLAG_LABEL[id]}.`; return render();
+  }
+  if (act === 'wmopen') {
+    const t = coach.trainees.find(x => String(x.id) === id);
+    const r = await api('GET', `/api/trainees/${id}/measurements`);
+    if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not load measurements.'; return render(); }
+    coach.meas = {id, name:t ? t.name : '', list:r.data.measurements, edit:''}; clearMeasDraft(); render();
+    const c = document.getElementById('cm-card'); if (c) c.scrollIntoView();
+    return;
+  }
+  if (act === 'wmclose') { coach.meas = null; clearMeasDraft(); return render(); }
+  if (act === 'wmedit') { coach.meas.edit = id; clearMeasDraft(); return render(); }
+  if (act === 'wmsave' || act === 'wmdel') {
+    const m = coach.meas, date = $('#cm-date').value;
+    if (!date) { coach.msg = 'Pick a date.'; return render(); }
+    let r;
+    if (act === 'wmdel') {
+      if (!confirm(`Delete ${m.name}'s measurements on ${date}?`)) return;
+      r = await api('DELETE', `/api/trainees/${m.id}/measurements/${m.edit}`);
+    } else {
+      const body = {};
+      for (const [k, name] of MFIELDS) {
+        const raw = $('#cm-' + k).value.trim().replace(',', '.');
+        if (!raw) continue;
+        if (!Number.isFinite(Number(raw))) { coach.msg = `${name}: enter a number.`; return render(); }
+        body[k] = Number(raw);
+      }
+      if (!Object.keys(body).length) { coach.msg = 'Enter at least one measurement.'; return render(); }
+      if (m.list.some(x => x.date === date) && date !== m.edit && !confirm(`${m.name} already has measurements on ${date}. Replace them?`)) return;
+      r = await api('PUT', `/api/trainees/${m.id}/measurements/${date}`, body);
+    }
+    if (r.status === 401) { coach.status = 'login'; return render(); }
+    if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not save.'; return render(); }
+    m.list = r.data.measurements; m.edit = ''; clearMeasDraft();
+    coach.msg = act === 'wmdel' ? 'Deleted.' : `Saved ${m.name}'s measurements.`; return render();
+  }
   if (act === 'wkopen') {
     // On Friday to Sunday, start with next week: that's the week being planned.
     const dow = parse(today()).getDay();
@@ -937,7 +1005,7 @@ function render() {
   let body = ui.tab === 'plan' ? viewPlan() : ui.tab === 'today' ? viewToday() : ui.tab === 'week' ? viewWeek() : ui.tab === 'coach' ? viewCoach() : ui.tab === 'shop' ? viewShop() : viewSettings();
   app.innerHTML = body + `<nav><button data-act="tab" data-id="plan" class="${ui.tab === 'plan' || ui.tab === 'shop' ? 'on' : ''}">Plan</button><button data-act="tab" data-id="today" class="${ui.tab === 'today' ? 'on' : ''}">Today</button><button data-act="tab" data-id="week" class="${ui.tab === 'week' ? 'on' : ''}">Progress</button><button data-act="tab" data-id="coach" class="${ui.tab === 'coach' ? 'on' : ''}">Coach</button><button data-act="tab" data-id="settings" class="${ui.tab === 'settings' ? 'on' : ''}">Settings</button></nav>`;
   window.scrollTo(0, scroll);
-  if (keep && (keep.startsWith('qa-') || keep.startsWith('mn-') || keep.startsWith('wk-'))) { const el = document.getElementById(keep); if (el) el.focus(); }
+  if (keep && (keep.startsWith('qa-') || keep.startsWith('mn-') || keep.startsWith('wk-') || keep.startsWith('cm-'))) { const el = document.getElementById(keep); if (el) el.focus(); }
 }
 
 /* ---------- actions ---------- */
@@ -1048,7 +1116,7 @@ function onChange(ev) {
 
 document.addEventListener('click', onClick);
 document.addEventListener('change', onChange);
-document.addEventListener('input', ev => { const id = ev.target && ev.target.id; if (id && id.startsWith('wk-')) coach.draft[id] = ev.target.value; });
+document.addEventListener('input', ev => { const id = ev.target && ev.target.id; if (id && (id.startsWith('wk-') || id.startsWith('cm-'))) coach.draft[id] = ev.target.value; });
 render();
 
 /* midnight rollover: if the app stays open overnight, jump to the new day */
