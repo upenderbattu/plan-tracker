@@ -108,7 +108,7 @@ func setup(t *testing.T) *testEnv {
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `TRUNCATE workouts, share_links, sessions, diet_days, diet_settings, plan_changes`); err != nil {
+	if _, err := pool.Exec(ctx, `TRUNCATE workouts, share_links, sessions, diet_days, diet_settings, plan_changes, trainees, trainee_invites, trainee_sessions, workout_done, feature_flags RESTART IDENTITY`); err != nil {
 		t.Fatal(err)
 	}
 	hash, _ := bcrypt.GenerateFromPassword([]byte(testPassword), bcrypt.MinCost)

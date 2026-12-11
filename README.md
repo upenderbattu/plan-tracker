@@ -20,6 +20,7 @@ Install on your phone: iPhone Safari → Share → Add to Home Screen. Android C
 
 - **Coach** (password login, 30-day session cookie): post one workout per day for the next two weeks, copy last week's, reset the trainee link.
 - **Trainees** (no account): the private link `/w/<token>` shows today's and tomorrow's workout, nothing else. Resetting the link revokes the old one.
+- **Trainee accounts** (behind the feature flag `trainee_accounts`, switched in the Coach tab: Off / Pilot / Everyone): the coach adds a trainee by name and sends them a one-time invite link (7 days); they choose a username and password and log in at `/t`. They see today's workout only, tick **Done**, add a note, and see who else finished today and everyone's notes. A new link from the coach resets a password. Trainee logins use their own table and cookie and can never reach the tracker or any coach endpoint. Flag Off: nobody can log in, and the shared link works as before.
 - **Ops**: `/healthz` (liveness), `/readyz` (database reachable), Prometheus metrics on a separate port (`:9090`), JSON logs, graceful shutdown on SIGTERM, migrations on start (advisory-locked).
 - **Security**: bcrypt password, only SHA-256 hashes of session tokens stored, login rate limit (5 a minute per IP), JSON-only writes, strict security headers, distroless non-root image.
 

@@ -1,5 +1,5 @@
 // Offline cache. Bump CACHE when you change index.html, app.js or plan.json so phones pick up the new version.
-const CACHE = 'plan-tracker-v13';
+const CACHE = 'plan-tracker-v14';
 const FILES = ['./', 'index.html', 'app.js', 'plan.json', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -18,9 +18,10 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const req = e.request;
   const url = new URL(req.url);
-  // Never cache the API, the trainee page or the login page: they must always be live.
+  // Never cache the API, the trainee pages or the login page: they must always be live.
   if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/') ||
-      url.pathname.startsWith('/w/') || url.pathname.startsWith('/login')) return;
+      url.pathname.startsWith('/w/') || url.pathname.startsWith('/login') ||
+      url.pathname === '/t' || url.pathname.startsWith('/t/') || url.pathname === '/t.js') return;
   e.respondWith(
     fetch(req)
       .then(res => {

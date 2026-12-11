@@ -208,6 +208,16 @@ Goal: cloud resources managed from Git like the app, then a self-service "new in
 - **8d. Backstage, kept small:** catalog for the three repos, TechDocs from `docs/`, Kubernetes and Argo CD plugins, and one template that opens a PR adding a `PlanTrackerInstance` claim.
 - **Interview topics:** foundation vs platform layer, why one owner per resource, adopting existing resources without downtime (observe, then hand over), least privilege for a cloud controller, pod identity on non-managed Kubernetes.
 
+## Feature: trainee accounts behind a feature flag (shipped 2026-12-11, flag off)
+
+Trainees get their own login (invite link from the coach, no email), see today's workout only, tick Done with a note, and see who else finished. Built as a progressive rollout exercise.
+
+- **Flag:** `trainee_accounts` in table `feature_flags`, switched in the Coach tab without a release: Off → Pilot (only ticked trainees, who see only each other) → Everyone. Checked on every trainee request, so Off locks everyone out at once.
+- **Rollout:** (1) release with the flag Off and check prod behaves as before; (2) Pilot with a test trainee account of your own; (3) add one real person to the pilot; (4) Everyone; (5) then retire the shared `/w/` link (separate change).
+- **Rollback:** flag Off first (seconds, no release). Code rollback is also safe: migration 004 only adds tables.
+- **Security:** trainee sessions have their own table and cookie, so they can never pass the coach check (tests cover every coach endpoint and the tracker files). Same login limiter, bcrypt, constant-time unknown-user check.
+- **Interview topics:** feature flags vs deploys, pilot/canary cohorts, kill switch, expand-only migrations, separating authorization by construction rather than by checks.
+
 ## Ops agent skills
 
 Runbooks written as Claude Code skills in `.claude/skills/` of this repo, so an agent can carry them out. Each one is written only after doing the task by hand once, so it encodes a procedure that is known to work.

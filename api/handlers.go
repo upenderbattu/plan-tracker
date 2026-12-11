@@ -48,6 +48,14 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/share", a.coach(a.getShare))
 	mux.HandleFunc("POST /api/share/rotate", a.coach(a.rotateShare))
 	mux.HandleFunc("POST /api/sync", a.coach(a.sync)) // diet sync, step 5
+	// Trainee accounts (trainees.go): the coach's side.
+	mux.HandleFunc("GET /api/flags", a.coach(a.getFlags))
+	mux.HandleFunc("PUT /api/flags/{name}", a.coach(a.putFlag))
+	mux.HandleFunc("GET /api/trainees", a.coach(a.listTrainees))
+	mux.HandleFunc("POST /api/trainees", a.coach(a.createTrainee))
+	mux.HandleFunc("PATCH /api/trainees/{id}", a.coach(a.patchTrainee))
+	mux.HandleFunc("POST /api/trainees/{id}/invite", a.coach(a.reinvite))
+	mux.HandleFunc("GET /api/done", a.coach(a.coachDone))
 
 	// Claude connector (mcp.go): bearer token, not the coach cookie.
 	mcpH := a.mcpHandler()
@@ -69,6 +77,16 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/w/{token}", a.publicWorkouts)
 	mux.HandleFunc("GET /w/{token}", a.traineePage)
 	mux.HandleFunc("GET /login", a.loginPage)
+
+	// Trainee accounts: own login and cookie, never the coach session.
+	mux.HandleFunc("POST /api/t/login", a.traineeLogin)
+	mux.HandleFunc("POST /api/t/logout", a.traineeLogout)
+	mux.HandleFunc("GET /api/t/invite/{token}", a.inviteInfo)
+	mux.HandleFunc("POST /api/t/invite", a.acceptInvite)
+	mux.HandleFunc("GET /api/t/today", a.trainee(a.traineeToday))
+	mux.HandleFunc("PUT /api/t/done/{date}", a.trainee(a.traineePutDone))
+	mux.HandleFunc("GET /t", a.traineeAppPage)
+	mux.HandleFunc("GET /t/invite/{token}", a.traineeAppPage)
 
 	mux.Handle("GET /", a.static())
 	return a.instrument(securityHeaders(mux))
@@ -234,7 +252,7 @@ func (a *App) loginPage(w http.ResponseWriter, r *http.Request) {
 // pages need, plus files that say nothing about you. Everything else (the
 // tracker itself, with your diet plan in it) needs the coach session.
 var publicFiles = map[string]bool{
-	"/login.js": true, "/w.js": true, "/sw.js": true,
+	"/login.js": true, "/w.js": true, "/t.js": true, "/sw.js": true,
 	"/manifest.webmanifest": true, "/icon-192.png": true, "/icon-512.png": true,
 }
 

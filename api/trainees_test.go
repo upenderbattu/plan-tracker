@@ -1,0 +1,342 @@
+package main
+
+import (
+	"net/http"
+	"net/http/cookiejar"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// newBrowser is another device with its own cookies, on the same server.
+func (e *testEnv) newBrowser() *testEnv {
+	jar, _ := cookiejar.New(nil)
+	return &testEnv{t: e.t, srv: e.srv, client: &http.Client{Jar: jar}, app: e.app}
+}
+
+type invited struct {
+	Trainee    Trainee
+	InvitePath string
+}
+
+func (e *testEnv) setFlag(state string) {
+	e.t.Helper()
+	if code := e.do("PUT", "/api/flags/trainee_accounts", `{"state":"`+state+`"}`, nil); code != 200 {
+		e.t.Fatalf("set flag %s = %d", state, code)
+	}
+}
+
+func (e *testEnv) invite(name string) invited {
+	e.t.Helper()
+	var inv invited
+	if code := e.do("POST", "/api/trainees", `{"name":"`+name+`"}`, &inv); code != 201 {
+		e.t.Fatalf("create trainee %s = %d", name, code)
+	}
+	if !strings.HasPrefix(inv.InvitePath, "/t/invite/") {
+		e.t.Fatalf("invite path = %q", inv.InvitePath)
+	}
+	return inv
+}
+
+func (e *testEnv) setPilot(id int64, on bool) {
+	e.t.Helper()
+	body := `{"pilot":false}`
+	if on {
+		body = `{"pilot":true}`
+	}
+	if code := e.do("PATCH", "/api/trainees/"+itoa(id), body, nil); code != 200 {
+		e.t.Fatalf("pilot = %d", code)
+	}
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func tokenOf(inv invited) string { return strings.TrimPrefix(inv.InvitePath, "/t/invite/") }
+
+// accept opens the invite in a new browser and sets username and password.
+func (e *testEnv) accept(inv invited, username, password string) (*testEnv, int) {
+	e.t.Helper()
+	b := e.newBrowser()
+	code := b.do("POST", "/api/t/invite", `{"token":"`+tokenOf(inv)+`","username":"`+username+`","password":"`+password+`"}`, nil)
+	return b, code
+}
+
+type todayView struct {
+	Name    string
+	Date    string
+	Workout *Workout
+	Mine    struct {
+		Done bool
+		Note string
+	}
+	Team    []teamMember
+	History []historyDay
+}
+
+// The flag gates everything a trainee can do; off means nothing works.
+func TestTraineeFlagGates(t *testing.T) {
+	e := setup(t)
+	e.login()
+	var flags map[string]string
+	e.do("GET", "/api/flags", "", &flags)
+	if flags["trainee_accounts"] != "off" {
+		t.Fatalf("default flag = %v, want off", flags)
+	}
+	ravi := e.invite("Ravi")
+	anon := e.newBrowser()
+	if code := anon.do("GET", "/api/t/invite/"+tokenOf(ravi), "", nil); code != 403 {
+		t.Fatalf("invite info with flag off = %d, want 403", code)
+	}
+	if _, code := e.accept(ravi, "ravi", "long enough pw"); code != 403 {
+		t.Fatalf("accept with flag off = %d, want 403", code)
+	}
+
+	e.setFlag("pilot")
+	if _, code := e.accept(ravi, "ravi", "long enough pw"); code != 403 {
+		t.Fatalf("accept as non-pilot during pilot = %d, want 403", code)
+	}
+	e.setPilot(ravi.Trainee.ID, true)
+	b, code := e.accept(ravi, "ravi", "long enough pw")
+	if code != 200 {
+		t.Fatalf("accept as pilot = %d", code)
+	}
+	if code := b.do("GET", "/api/t/today", "", nil); code != 200 {
+		t.Fatalf("today as pilot = %d", code)
+	}
+
+	// Turning the flag off locks out sessions that already exist, at once.
+	e.setFlag("off")
+	if code := b.do("GET", "/api/t/today", "", nil); code != 403 {
+		t.Fatalf("today after flag off = %d, want 403", code)
+	}
+	if code := b.do("POST", "/api/t/login", `{"username":"ravi","password":"long enough pw"}`, nil); code != 403 {
+		t.Fatalf("login with flag off = %d, want 403", code)
+	}
+	e.setFlag("on")
+	if code := b.do("GET", "/api/t/today", "", nil); code != 200 {
+		t.Fatalf("today with flag on = %d", code)
+	}
+	if code := e.do("PUT", "/api/flags/trainee_accounts", `{"state":"maybe"}`, nil); code != 400 {
+		t.Fatalf("bad flag state = %d, want 400", code)
+	}
+}
+
+// A trainee session must never reach the tracker, the diet data or any coach endpoint.
+func TestTraineeCannotActAsCoach(t *testing.T) {
+	e := setup(t)
+	e.login()
+	e.setFlag("on")
+	b, code := e.accept(e.invite("Ravi"), "ravi", "long enough pw")
+	if code != 200 {
+		t.Fatalf("accept = %d", code)
+	}
+	for _, c := range []struct{ method, path, body string }{
+		{"GET", "/api/me", ""},
+		{"GET", "/api/workouts", ""},
+		{"PUT", "/api/workouts/2026-12-03", `{"title":"x","body":""}`},
+		{"GET", "/api/share", ""},
+		{"POST", "/api/sync", `{"cursor":0,"days":[]}`},
+		{"GET", "/api/flags", ""},
+		{"PUT", "/api/flags/trainee_accounts", `{"state":"on"}`},
+		{"GET", "/api/trainees", ""},
+		{"POST", "/api/trainees", `{"name":"Mallory"}`},
+		{"PATCH", "/api/trainees/1", `{"pilot":true}`},
+		{"POST", "/api/trainees/1/invite", ""},
+		{"GET", "/api/done?from=2026-12-01&to=2026-12-03", ""},
+	} {
+		if code := b.do(c.method, c.path, c.body, nil); code != 401 {
+			t.Errorf("trainee %s %s = %d, want 401", c.method, c.path, code)
+		}
+	}
+	b.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	for _, p := range []string{"/", "/app.js", "/plan.json"} {
+		r, err := b.client.Get(e.srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusSeeOther {
+			t.Errorf("trainee GET %s = %d, want 303 to the coach login", p, r.StatusCode)
+		}
+	}
+	// And the coach cookie does not log anyone in as a trainee.
+	if code := e.do("GET", "/api/t/today", "", nil); code != 401 {
+		t.Errorf("coach on trainee API = %d, want 401", code)
+	}
+}
+
+func TestTraineeInviteLoginAndReset(t *testing.T) {
+	e := setup(t)
+	e.app.limiter = newLimiter(100, time.Minute) // this test makes many login attempts on purpose
+	e.login()
+	e.setFlag("on")
+	ravi := e.invite("Ravi")
+	if code := e.do("POST", "/api/trainees", `{"name":"  ravi "}`, nil); code != 409 {
+		t.Fatalf("duplicate name = %d, want 409", code)
+	}
+	if _, code := e.accept(ravi, "ravi", "short"); code != 400 {
+		t.Fatalf("short password = %d, want 400", code)
+	}
+	if _, code := e.accept(ravi, "Bad Name!", "long enough pw"); code != 400 {
+		t.Fatalf("bad username = %d, want 400", code)
+	}
+	b, code := e.accept(ravi, "Ravi", "long enough pw")
+	if code != 200 {
+		t.Fatalf("accept = %d", code)
+	}
+	if _, code := e.accept(ravi, "ravi2", "long enough pw"); code != 404 {
+		t.Fatalf("reusing an invite = %d, want 404", code)
+	}
+	// Another trainee cannot take the same username.
+	priya := e.invite("Priya")
+	if _, code := e.accept(priya, "ravi", "long enough pw"); code != 409 {
+		t.Fatalf("taken username = %d, want 409", code)
+	}
+
+	// Username is stored lower-case; login is case-insensitive on it.
+	other := e.newBrowser()
+	for _, c := range []struct {
+		body string
+		want int
+	}{
+		{`{"username":"ravi","password":"wrong password"}`, 401},
+		{`{"username":"nobody","password":"long enough pw"}`, 401},
+		{`{"username":"RAVI","password":"long enough pw"}`, 200},
+	} {
+		if code := other.do("POST", "/api/t/login", c.body, nil); code != c.want {
+			t.Errorf("login %s = %d, want %d", c.body, code, c.want)
+		}
+	}
+
+	// Password reset: a new invite keeps the username, ends old sessions.
+	var re invited
+	if code := e.do("POST", "/api/trainees/"+itoa(ravi.Trainee.ID)+"/invite", "", &re); code != 200 {
+		t.Fatalf("reinvite = %d", code)
+	}
+	var info map[string]any
+	if code := e.newBrowser().do("GET", "/api/t/invite/"+tokenOf(re), "", &info); code != 200 || info["username"] != "ravi" || info["name"] != "Ravi" {
+		t.Fatalf("reset invite info = %d %v", code, info)
+	}
+	if _, code := e.accept(re, "ignored", "a brand new password"); code != 200 {
+		t.Fatalf("reset = %d", code)
+	}
+	if code := b.do("GET", "/api/t/today", "", nil); code != 401 {
+		t.Fatalf("old session after reset = %d, want 401", code)
+	}
+	if code := other.do("POST", "/api/t/login", `{"username":"ravi","password":"a brand new password"}`, nil); code != 200 {
+		t.Fatalf("login with new password = %d", code)
+	}
+
+	// Disabling ends the session and blocks login.
+	if code := e.do("PATCH", "/api/trainees/"+itoa(ravi.Trainee.ID), `{"disabled":true}`, nil); code != 200 {
+		t.Fatalf("disable = %d", code)
+	}
+	if code := other.do("GET", "/api/t/today", "", nil); code != 401 {
+		t.Fatalf("session after disable = %d, want 401", code)
+	}
+	if code := other.do("POST", "/api/t/login", `{"username":"ravi","password":"a brand new password"}`, nil); code != 401 {
+		t.Fatalf("login when disabled = %d, want 401", code)
+	}
+	var list struct{ Trainees []Trainee }
+	e.do("GET", "/api/trainees", "", &list)
+	if len(list.Trainees) != 2 || !list.Trainees[1].Disabled || list.Trainees[1].Username == nil || *list.Trainees[1].Username != "ravi" {
+		t.Fatalf("list = %+v", list.Trainees)
+	}
+	// Logout clears the session.
+	if code := other.do("POST", "/api/t/logout", "", nil); code != 204 {
+		t.Fatalf("logout = %d", code)
+	}
+}
+
+func TestTraineeDoneAndTeam(t *testing.T) {
+	e := setup(t)
+	e.login()
+	e.setFlag("on")
+	// App "today" is 2026-12-03 in New York (see setup).
+	for _, d := range []string{"2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"} {
+		e.do("PUT", "/api/workouts/"+d, `{"title":"WOD `+d+`","body":"b"}`, nil)
+	}
+	ravi, _ := e.accept(e.invite("Ravi"), "ravi", "long enough pw")
+	priya, _ := e.accept(e.invite("Priya"), "priya", "long enough pw")
+	e.invite("Sam") // invited, never set up: not on the team list
+
+	var v todayView
+	if code := ravi.do("GET", "/api/t/today", "", &v); code != 200 {
+		t.Fatalf("today = %d", code)
+	}
+	if v.Date != "2026-12-03" || v.Workout == nil || v.Workout.Title != "WOD 2026-12-03" {
+		t.Fatalf("today = %+v", v)
+	}
+	if len(v.Team) != 2 || v.Team[0].Name != "Priya" || v.Team[1].Name != "Ravi" || !v.Team[1].Me {
+		t.Fatalf("team = %+v", v.Team)
+	}
+	if len(v.History) != 2 || v.History[0].Date != "2026-12-02" {
+		t.Fatalf("history = %+v (today and later must not be in it)", v.History)
+	}
+
+	if code := ravi.do("PUT", "/api/t/done/2026-12-03", `{"done":true,"note":" knee hurt, 3 sets "}`, nil); code != 200 {
+		t.Fatalf("done = %d", code)
+	}
+	if code := ravi.do("PUT", "/api/t/done/2026-12-02", `{"done":true,"note":""}`, nil); code != 200 {
+		t.Fatalf("late done = %d", code)
+	}
+	for _, c := range []struct {
+		path, body string
+		want       int
+	}{
+		{"/api/t/done/2026-12-04", `{"done":true}`, 400}, // tomorrow
+		{"/api/t/done/2026-11-01", `{"done":true}`, 400}, // too old
+		{"/api/t/done/2026-11-30", `{"done":true}`, 404}, // no workout that day
+		{"/api/t/done/2026-12-03", `{"done":true,"note":"` + strings.Repeat("a", 501) + `"}`, 400},
+		{"/api/t/done/2026-12-03", `{"done":true,"traineeId":2}`, 400}, // cannot mark for someone else
+	} {
+		if code := ravi.do("PUT", c.path, c.body, nil); code != c.want {
+			t.Errorf("PUT %s %s = %d, want %d", c.path, c.body[:min(len(c.body), 30)], code, c.want)
+		}
+	}
+
+	// Everyone sees who finished and the note.
+	var pv todayView
+	priya.do("GET", "/api/t/today", "", &pv)
+	if !pv.Team[1].Done || pv.Team[1].Note != "knee hurt, 3 sets" || pv.Team[0].Done || pv.Mine.Done {
+		t.Fatalf("priya's view = %+v", pv)
+	}
+	// Ravi's own history shows his late mark.
+	ravi.do("GET", "/api/t/today", "", &v)
+	if !v.Mine.Done || !v.History[0].Done {
+		t.Fatalf("ravi's view = %+v", v)
+	}
+
+	// The coach sees all marks.
+	var done struct{ Done []DoneMark }
+	if code := e.do("GET", "/api/done?from=2026-12-01&to=2026-12-03", "", &done); code != 200 || len(done.Done) != 2 {
+		t.Fatalf("coach done = %+v", done)
+	}
+}
+
+// While the flag is "pilot", people outside the pilot are hidden from the team list.
+func TestPilotHidesOthers(t *testing.T) {
+	e := setup(t)
+	e.login()
+	e.setFlag("on")
+	e.do("PUT", "/api/workouts/2026-12-03", `{"title":"WOD","body":"b"}`, nil)
+	me := e.invite("Upen")
+	ravi := e.invite("Ravi")
+	mb, _ := e.accept(me, "upen", "long enough pw")
+	rb, _ := e.accept(ravi, "ravi", "long enough pw")
+	rb.do("PUT", "/api/t/done/2026-12-03", `{"done":true,"note":"done"}`, nil)
+	e.setPilot(me.Trainee.ID, true)
+	e.setFlag("pilot")
+
+	var v todayView
+	if code := mb.do("GET", "/api/t/today", "", &v); code != 200 {
+		t.Fatalf("pilot today = %d", code)
+	}
+	if len(v.Team) != 1 || v.Team[0].Name != "Upen" {
+		t.Fatalf("pilot team = %+v, want only Upen", v.Team)
+	}
+	if code := rb.do("GET", "/api/t/today", "", nil); code != 403 {
+		t.Fatalf("non-pilot during pilot = %d, want 403", code)
+	}
+}

@@ -622,8 +622,9 @@ function viewWeek() {
 }
 
 /* ---------- Coach tab: workouts for trainees (needs the API server) ---------- */
-const coach = {status:'unknown', workouts:{}, share:null, editing:null, msg:''};
-const COACH_ACTS = new Set(['wretry', 'wlogin', 'wlogout', 'wedit', 'wcancel', 'wcopy', 'wsave', 'wdel', 'wsharecopy', 'wsharerotate']);
+const coach = {status:'unknown', workouts:{}, share:null, editing:null, msg:'', flag:'off', trainees:[], done:[], invite:null};
+const COACH_ACTS = new Set(['wretry', 'wlogin', 'wlogout', 'wedit', 'wcancel', 'wcopy', 'wsave', 'wdel', 'wsharecopy', 'wsharerotate',
+  'wflag', 'wtadd', 'wtinvite', 'wtpilot', 'wtdisable', 'wtcopy', 'wtclose']);
 
 async function api(method, path, body) {
   const opt = {method, headers:{}, credentials:'same-origin'};
@@ -642,10 +643,14 @@ async function coachLoad() {
     if (me.status === 401) { coach.status = 'login'; return render(); }
     if (!me.ok || !me.data) { coach.status = 'offline'; return render(); }
     const [from, to] = coachRange();
-    const [list, share] = await Promise.all([api('GET', `/api/workouts?from=${from}&to=${to}`), api('GET', '/api/share')]);
+    const [list, share, flags, trainees, done] = await Promise.all([api('GET', `/api/workouts?from=${from}&to=${to}`), api('GET', '/api/share'),
+      api('GET', '/api/flags'), api('GET', '/api/trainees'), api('GET', `/api/done?from=${from}&to=${today()}`)]);
     coach.workouts = {};
     for (const w of (list.data && list.data.workouts) || []) coach.workouts[w.date] = w;
     coach.share = share.data && share.data.path;
+    coach.flag = (flags.data && flags.data.trainee_accounts) || 'off';
+    coach.trainees = (trainees.data && trainees.data.trainees) || [];
+    coach.done = (done.data && done.data.done) || [];
     coach.status = 'in';
   } catch (e) { coach.status = 'offline'; }
   render();
@@ -660,6 +665,7 @@ function viewCoach() {
   const link = coach.share ? location.origin + coach.share : '';
   let h = `<h1>Coach</h1>${msg}<div class="card"><h2>Trainee link</h2><div class="small mute" style="margin-bottom:8px">Anyone with this link sees today's and tomorrow's workout, nothing else.</div>
     <input readonly value="${esc(link)}" id="w-link"><div class="row" style="margin-top:8px"><button class="primary grow" data-act="wsharecopy">Copy link</button><button class="grow" data-act="wsharerotate">Reset link</button></div></div>`;
+  h += viewTrainees();
   h += `<div class="card"><h2>Next 14 days</h2>`;
   for (let i = 0; i < 14; i++) {
     const d = addDays(today(), i), w = coach.workouts[d];
@@ -675,8 +681,59 @@ function viewCoach() {
       h += `<div class="entry"><span class="n"><span class="small mute">${esc(label)}</span><br>${w ? esc(w.title) : '<span class="mute">Nothing posted</span>'}</span><button data-act="wedit" data-id="${d}">${w ? 'Edit' : 'Add'}</button></div>`;
     }
   }
-  h += `</div><button data-act="wlogout" style="width:100%;margin-bottom:12px">Log out</button>`;
+  h += `</div>` + viewDoneWeek() + `<button data-act="wlogout" style="width:100%;margin-bottom:12px">Log out</button>`;
   return h;
+}
+
+const FLAG_LABEL = {off:'Off', pilot:'Pilot', on:'Everyone'};
+const FLAG_HELP = {
+  off:'Nobody can use trainee accounts. The shared link above works as before.',
+  pilot:'Only trainees ticked "Pilot" can log in, and they only see each other.',
+  on:'Every trainee with an account can log in and sees the whole team.',
+};
+
+// Trainee accounts (feature flag "trainee_accounts"): rollout switch, invites, list.
+function viewTrainees() {
+  let h = `<div class="card"><h2>Trainee accounts</h2>
+    <div class="small mute" style="margin-bottom:6px">Rollout</div>
+    <div class="chips" style="margin-bottom:6px">` + ['off', 'pilot', 'on'].map(st =>
+      `<button class="chip${coach.flag === st ? ' primary' : ''}" data-act="wflag" data-id="${st}" aria-pressed="${coach.flag === st}">${FLAG_LABEL[st]}</button>`).join('') +
+    `</div><div class="small mute" style="margin-bottom:10px">${esc(FLAG_HELP[coach.flag])} Trainees log in at <strong>${esc(location.origin)}/t</strong>.</div>`;
+  if (coach.invite) {
+    h += `<div class="note" style="margin-bottom:10px"><strong>Link for ${esc(coach.invite.name)}</strong>
+      <div class="small" style="margin:4px 0 6px">Send it to them yourself. It works once, for 7 days.</div>
+      <input readonly id="t-link" value="${esc(location.origin + coach.invite.path)}">
+      <div class="row" style="margin-top:6px"><button class="primary grow" data-act="wtcopy">Copy link</button><button class="grow" data-act="wtclose">Done</button></div></div>`;
+  }
+  h += `<div class="row" style="margin-bottom:6px"><input id="t-name" maxlength="40" placeholder="Name, e.g. Ravi" class="grow"><button class="primary" data-act="wtadd">Add</button></div>`;
+  if (!coach.trainees.length) h += `<div class="small mute">No trainees yet.</div>`;
+  for (const t of coach.trainees) {
+    const status = t.disabled ? 'Disabled' : t.username ? `@${t.username}` : t.invitePending ? 'Invite not used yet' : 'Invite expired';
+    h += `<div class="entry" style="display:block"><div class="row between"><span class="n">${esc(t.name)}<br><span class="small mute">${esc(status)}</span></span>
+      <button class="chip${t.pilot ? ' primary' : ''}" data-act="wtpilot" data-id="${t.id}" aria-pressed="${t.pilot}">Pilot${t.pilot ? ' ✓' : ''}</button></div>
+      <div class="row" style="margin-top:6px">${t.disabled ? '' : `<button class="grow small" data-act="wtinvite" data-id="${t.id}">${t.username ? 'Reset password' : 'New invite link'}</button>`}
+      <button class="grow small" data-act="wtdisable" data-id="${t.id}"${t.disabled ? '' : ' style="color:var(--bad)"'}>${t.disabled ? 'Enable' : 'Disable'}</button></div></div>`;
+  }
+  return h + `</div>`;
+}
+
+// Who finished each day of the last week, with their notes.
+function viewDoneWeek() {
+  if (!coach.trainees.length) return '';
+  let h = `<div class="card"><h2>Done this week</h2>`;
+  let any = false;
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(today(), -i), w = coach.workouts[d];
+    if (!w) continue;
+    any = true;
+    const marks = coach.done.filter(m => m.date === d && m.done);
+    const notes = coach.done.filter(m => m.date === d && m.note);
+    h += `<div class="entry" style="display:block"><div class="small mute">${esc(i === 0 ? 'Today' : parse(d).toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'}))} · ${esc(w.title)}</div>
+      <div>${marks.length ? marks.map(m => '✓ ' + esc(m.name)).join(', ') : '<span class="mute">Nobody yet</span>'}</div>` +
+      notes.map(m => `<div class="small mute">${esc(m.name)}: “${esc(m.note)}”</div>`).join('') + `</div>`;
+  }
+  if (!any) h += `<div class="small mute">No workouts posted in the last 7 days.</div>`;
+  return h + `</div>`;
 }
 
 async function coachAction(act, id) {
@@ -712,6 +769,42 @@ async function coachAction(act, id) {
     catch (e) { $('#w-link').select(); coach.msg = 'Select the link and copy it.'; }
     return render();
   }
+  if (act === 'wflag') {
+    if (id === coach.flag) return;
+    const r = await api('PUT', '/api/flags/trainee_accounts', {state:id});
+    if (r.status === 401) { coach.status = 'login'; return render(); }
+    if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not change the rollout.'; return render(); }
+    coach.flag = id; coach.msg = `Trainee accounts: ${FLAG_LABEL[id]}.`; return render();
+  }
+  if (act === 'wtadd') {
+    const r = await api('POST', '/api/trainees', {name:$('#t-name').value});
+    if (r.status === 401) { coach.status = 'login'; return render(); }
+    if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not add.'; return render(); }
+    coach.invite = {name:r.data.trainee.name, path:r.data.invitePath};
+    return coachLoad();
+  }
+  if (act === 'wtinvite') {
+    const t = coach.trainees.find(x => String(x.id) === id);
+    if (t && t.username && !confirm(`Make a password reset link for ${t.name}? Their current password keeps working until they use it.`)) return;
+    const r = await api('POST', `/api/trainees/${id}/invite`);
+    if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not make a link.'; return render(); }
+    coach.invite = {name:r.data.trainee.name, path:r.data.invitePath};
+    return coachLoad();
+  }
+  if (act === 'wtpilot' || act === 'wtdisable') {
+    const t = coach.trainees.find(x => String(x.id) === id);
+    if (!t) return;
+    if (act === 'wtdisable' && !t.disabled && !confirm(`Disable ${t.name}? They are logged out and cannot log in until you enable them.`)) return;
+    const r = await api('PATCH', `/api/trainees/${id}`, act === 'wtpilot' ? {pilot:!t.pilot} : {disabled:!t.disabled});
+    if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not save.'; return render(); }
+    Object.assign(t, r.data); return render();
+  }
+  if (act === 'wtcopy') {
+    try { await navigator.clipboard.writeText($('#t-link').value); coach.msg = 'Link copied.'; }
+    catch (e) { $('#t-link').select(); coach.msg = 'Select the link and copy it.'; }
+    return render();
+  }
+  if (act === 'wtclose') { coach.invite = null; return render(); }
   if (act === 'wsharerotate') {
     if (!confirm('Reset the trainee link? The old link stops working and you will need to send the new one.')) return;
     const r = await api('POST', '/api/share/rotate');
