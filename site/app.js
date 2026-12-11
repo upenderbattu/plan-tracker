@@ -622,9 +622,10 @@ function viewWeek() {
 }
 
 /* ---------- Coach tab: workouts for trainees (needs the API server) ---------- */
-const coach = {status:'unknown', workouts:{}, share:null, editing:null, msg:'', flag:'off', trainees:[], done:[], invite:null};
+const coach = {status:'unknown', workouts:{}, share:null, editing:null, msg:'', flag:'off', trainees:[], done:[], invite:null,
+  week:null, draft:{}, saving:false};   // week: Monday (YYYY-MM-DD) of the week being planned; draft: typed text by input id
 const COACH_ACTS = new Set(['wretry', 'wlogin', 'wlogout', 'wedit', 'wcancel', 'wcopy', 'wsave', 'wdel', 'wsharecopy', 'wsharerotate',
-  'wflag', 'wtadd', 'wtinvite', 'wtpilot', 'wtdisable', 'wtcopy', 'wtclose']);
+  'wflag', 'wtadd', 'wtinvite', 'wtpilot', 'wtdisable', 'wtcopy', 'wtclose', 'wkopen', 'wkweek', 'wksave', 'wkclose']);
 
 async function api(method, path, body) {
   const opt = {method, headers:{}, credentials:'same-origin'};
@@ -635,7 +636,10 @@ async function api(method, path, body) {
   return {status:r.status, ok:r.ok, data};
 }
 
-const coachRange = () => [addDays(today(), -7), addDays(today(), 13)];
+// Monday of the week a date falls in (weeks run Monday to Sunday).
+const mondayOf = d => addDays(d, -((parse(d).getDay() + 6) % 7));
+// From a week before today to the end of next week, so the week editor has both weeks.
+const coachRange = () => [addDays(today(), -7), addDays(mondayOf(today()), 13)];
 
 async function coachLoad() {
   try {
@@ -666,7 +670,8 @@ function viewCoach() {
   let h = `<h1>Coach</h1>${msg}<div class="card"><h2>Trainee link</h2><div class="small mute" style="margin-bottom:8px">Anyone with this link sees today's and tomorrow's workout, nothing else.</div>
     <input readonly value="${esc(link)}" id="w-link"><div class="row" style="margin-top:8px"><button class="primary grow" data-act="wsharecopy">Copy link</button><button class="grow" data-act="wsharerotate">Reset link</button></div></div>`;
   h += viewTrainees();
-  h += `<div class="card"><h2>Next 14 days</h2>`;
+  if (coach.week) return h + viewWeekPlanner() + `<button data-act="wlogout" style="width:100%;margin-bottom:12px">Log out</button>`;
+  h += `<div class="card"><div class="row between"><h2 style="margin:0">Next 14 days</h2><button class="primary" data-act="wkopen">Plan a week</button></div>`;
   for (let i = 0; i < 14; i++) {
     const d = addDays(today(), i), w = coach.workouts[d];
     const label = (i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : parse(d).toLocaleDateString('en-US', {weekday:'short'})) + ' · ' + parse(d).toLocaleDateString('en-US', {month:'short', day:'numeric'});
@@ -715,6 +720,75 @@ function viewTrainees() {
       <button class="grow small" data-act="wtdisable" data-id="${t.id}"${t.disabled ? '' : ' style="color:var(--bad)"'}>${t.disabled ? 'Enable' : 'Disable'}</button></div></div>`;
   }
   return h + `</div>`;
+}
+
+// Week planner: Monday to Sunday on one screen, saved with one tap. Past
+// days are shown but not editable. Typed text lives in coach.draft, so a
+// background sync re-render never loses it.
+const wkVal = (id, saved) => coach.draft[id] !== undefined ? coach.draft[id] : saved;
+function viewWeekPlanner() {
+  const start = coach.week, thisMon = mondayOf(today());
+  const fmtD = (d, o) => parse(d).toLocaleDateString('en-US', o);
+  let h = `<div class="card"><div class="row between" style="margin-bottom:8px">
+    <button data-act="wkweek" data-id="${thisMon}" ${start === thisMon ? 'disabled' : ''} aria-label="This week">‹</button>
+    <strong>${start === thisMon ? 'This week' : 'Next week'} · ${esc(fmtD(start, {month:'short', day:'numeric'}))}–${esc(fmtD(addDays(start, 6), {month:'short', day:'numeric'}))}</strong>
+    <button data-act="wkweek" data-id="${addDays(thisMon, 7)}" ${start !== thisMon ? 'disabled' : ''} aria-label="Next week">›</button></div>
+    <div class="small mute" style="margin-bottom:6px">Fill the days you train and leave rest days empty. Trainees see each workout only on its own day. Clearing a saved day deletes it.</div>`;
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(start, i), w = coach.workouts[d], prev = coach.workouts[addDays(d, -7)];
+    const label = `${fmtD(d, {weekday:'long'})} · ${fmtD(d, {month:'short', day:'numeric'})}${d === today() ? ' · today' : ''}`;
+    if (d < today()) {
+      h += `<div class="entry" style="display:block"><div class="small mute">${esc(label)} · past</div><div>${w ? esc(w.title) : '<span class="mute">Nothing posted</span>'}</div></div>`;
+      continue;
+    }
+    const tid = 'wk-t-' + d, bid = 'wk-b-' + d;
+    h += `<div class="entry" style="display:block"><div class="meal" style="margin-top:4px">${esc(label)}</div>
+      <input id="${tid}" maxlength="120" value="${esc(wkVal(tid, w ? w.title : ''))}" placeholder="${esc(prev ? 'Last week: ' + prev.title : 'Title, or leave empty for rest')}" aria-label="${esc(label)} title">
+      <textarea id="${bid}" maxlength="5000" style="min-height:90px;margin-top:6px" placeholder="Workout" aria-label="${esc(label)} workout">${esc(wkVal(bid, w ? w.body : ''))}</textarea></div>`;
+  }
+  // The tab's message shows at the top too, but Save is down here: repeat it where the eye is.
+  if (coach.msg) h += `<div class="note" style="margin-top:10px">${esc(coach.msg)}</div>`;
+  h += `<div class="row" style="margin-top:10px"><button class="primary grow" data-act="wksave" ${coach.saving ? 'disabled' : ''}>${coach.saving ? 'Saving…' : 'Save week'}</button><button class="grow" data-act="wkclose">Close</button></div></div>`;
+  return h;
+}
+
+// What saving the open week would do, per day: put, delete, or an error.
+function weekChanges() {
+  const out = [];
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(coach.week, i);
+    if (d < today()) continue;
+    const w = coach.workouts[d];
+    const t = wkVal('wk-t-' + d, w ? w.title : '').trim(), b = wkVal('wk-b-' + d, w ? w.body : '').trim();
+    const name = parse(d).toLocaleDateString('en-US', {weekday:'long'});
+    if (!t && b) out.push({d, name, err:'add a title'});
+    else if (t && (!w || t !== w.title || b !== w.body)) out.push({d, name, put:{title:t, body:b}});
+    else if (!t && !b && w) out.push({d, name, del:true});
+  }
+  return out;
+}
+const weekDirty = () => weekChanges().length > 0;
+
+async function saveWeek() {
+  const ch = weekChanges();
+  const bad = ch.filter(c => c.err);
+  if (bad.length) { coach.msg = 'Not saved: ' + bad.map(c => `${c.name} has a workout but no title`).join('; ') + '.'; return render(); }
+  const dels = ch.filter(c => c.del);
+  if (dels.length && !confirm(`Delete the workout on ${dels.map(c => c.name).join(', ')}? Those boxes are empty.`)) return;
+  if (!ch.length) { coach.msg = 'Nothing changed.'; return render(); }
+  coach.saving = true; render();
+  const failed = [];
+  for (const c of ch) {   // one at a time: a failure stops nothing else and is reported by day
+    const r = c.del ? await api('DELETE', '/api/workouts/' + c.d) : await api('PUT', '/api/workouts/' + c.d, c.put);
+    if (r.status === 401) { coach.saving = false; coach.status = 'login'; coach.msg = 'Your session expired. Log in again; days not saved yet are still in the editor.'; return render(); }
+    if (!r.ok && !(c.del && r.status === 404)) { failed.push(`${c.name} (${(r.data && r.data.error) || 'error'})`); continue; }
+    if (c.del) delete coach.workouts[c.d]; else coach.workouts[c.d] = r.data;
+    delete coach.draft['wk-t-' + c.d]; delete coach.draft['wk-b-' + c.d];
+  }
+  coach.saving = false;
+  const saved = ch.length - failed.length;
+  coach.msg = failed.length ? `Saved ${saved} of ${ch.length} days. Not saved: ${failed.join(', ')}.` : `Week saved: ${saved} day${saved === 1 ? '' : 's'} updated.`;
+  render();
 }
 
 // Who finished each day of the last week, with their notes.
@@ -805,6 +879,18 @@ async function coachAction(act, id) {
     return render();
   }
   if (act === 'wtclose') { coach.invite = null; return render(); }
+  if (act === 'wkopen') {
+    // On Friday to Sunday, start with next week: that's the week being planned.
+    const dow = parse(today()).getDay();
+    coach.week = addDays(mondayOf(today()), (dow === 0 || dow >= 5) ? 7 : 0);
+    coach.draft = {}; coach.editing = null; return render();
+  }
+  if (act === 'wkweek') { coach.week = id; return render(); }   // drafts are kept per day, so switching weeks loses nothing
+  if (act === 'wksave') return saveWeek();
+  if (act === 'wkclose') {
+    if (weekDirty() && !confirm('Close without saving? Your changes to this week will be lost.')) return;
+    coach.week = null; coach.draft = {}; return render();
+  }
   if (act === 'wsharerotate') {
     if (!confirm('Reset the trainee link? The old link stops working and you will need to send the new one.')) return;
     const r = await api('POST', '/api/share/rotate');
@@ -851,7 +937,7 @@ function render() {
   let body = ui.tab === 'plan' ? viewPlan() : ui.tab === 'today' ? viewToday() : ui.tab === 'week' ? viewWeek() : ui.tab === 'coach' ? viewCoach() : ui.tab === 'shop' ? viewShop() : viewSettings();
   app.innerHTML = body + `<nav><button data-act="tab" data-id="plan" class="${ui.tab === 'plan' || ui.tab === 'shop' ? 'on' : ''}">Plan</button><button data-act="tab" data-id="today" class="${ui.tab === 'today' ? 'on' : ''}">Today</button><button data-act="tab" data-id="week" class="${ui.tab === 'week' ? 'on' : ''}">Progress</button><button data-act="tab" data-id="coach" class="${ui.tab === 'coach' ? 'on' : ''}">Coach</button><button data-act="tab" data-id="settings" class="${ui.tab === 'settings' ? 'on' : ''}">Settings</button></nav>`;
   window.scrollTo(0, scroll);
-  if (keep && (keep.startsWith('qa-') || keep.startsWith('mn-'))) { const el = document.getElementById(keep); if (el) el.focus(); }
+  if (keep && (keep.startsWith('qa-') || keep.startsWith('mn-') || keep.startsWith('wk-'))) { const el = document.getElementById(keep); if (el) el.focus(); }
 }
 
 /* ---------- actions ---------- */
@@ -962,6 +1048,7 @@ function onChange(ev) {
 
 document.addEventListener('click', onClick);
 document.addEventListener('change', onChange);
+document.addEventListener('input', ev => { const id = ev.target && ev.target.id; if (id && id.startsWith('wk-')) coach.draft[id] = ev.target.value; });
 render();
 
 /* midnight rollover: if the app stays open overnight, jump to the new day */
