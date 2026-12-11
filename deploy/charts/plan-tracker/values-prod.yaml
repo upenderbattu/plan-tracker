@@ -2,5 +2,5 @@
 # Written by CI (api.yml, release job) after the image passed both scans.
 # Roll back: git revert the release commit.
 image:
-  tag: sha-631d4182d115a58f9fd0b8194d8d1f86cf6251d7
-  digest: sha256:2f87d3f27d39fd5eaf543ee6462c9f60ecc030dbb6b01cd466468c0456885fcc
+  tag: sha-67833d8647725cd23ba95b7414e4bc3207621470
+  digest: sha256:7a18e7d922dd5cacc4c480f31fe60d08c5bc72c075b31d5df2ad8c2c0204b844
