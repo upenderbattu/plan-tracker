@@ -9,7 +9,8 @@ const KEY = 'plan_tracker_v1';
 const PLAN = await (await fetch('plan.json')).json();
 const F = PLAN.foods, MEALS = PLAN.meals, SUPPS = PLAN.supplements, TRAIN = PLAN.training,
   LIGHT_DAYS = PLAN.lightDays, DEFAULTS = PLAN.defaults, WEEK = PLAN.week, ROTATION = PLAN.rotation,
-  SHOP = PLAN.shop;
+  SHOP = PLAN.shop, LIB = PLAN.library || [];
+const BF = MEALS.find(m => m.id === 'bf'), OPTS = (BF && BF.options) || [];
 
 /* ---------- small helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -150,7 +151,7 @@ async function sync() {
   if (changed || Y.status !== before || ui.tab === 'settings') render();
   if (syncAgain) { syncAgain = false; scheduleSync(500); }
 }
-const ui = {tab:'plan', date:today(), pick:null, mark:null, msg:''};
+const ui = {tab:'plan', date:today(), pick:null, mark:null, msg:'', fp:null};   // fp: the food picker while open
 
 const blank = () => ({entries:[], supps:{}, water:0, weight:'', waist:'', train:'', notes:'', marks:{}});
 const getDay = d => S.days[d] || blank();
@@ -225,9 +226,16 @@ function planItems(d) {
     const c = x.meal && changedMeal(d, x.meal);
     if (!c) continue;
     x.changed = c; x.choice = null;
-    x.title = mealName(x.meal) + ' (changed)';
+    const o = c.opt && OPTS.find(q => q.id === c.opt);
+    if (o) {
+      x.opt = o.id;
+      x.title = 'Breakfast: ' + o.name + (c.adj ? ' (adjusted)' : '');
+      x.detail = o.detail + (c.adj ? ' Adjusted: ' + c.adj + '.' : '') + ' Then D3 + K2, vitamin C, plant sterols 1 g.';
+      continue;
+    }
+    x.title = c.adj && !c.from ? x.title + ' (rebalanced)' : mealName(x.meal) + ' (changed)';
     x.detail = c.items.map(i => i.name + (i.est ? ' (estimate)' : '')).join(', ') + '.' +
-      (c.note ? ' ' + c.note + '.' : '') + (x.supps ? ' Supplements as usual.' : '');
+      (c.adj ? ' Why: ' + c.adj + '.' : c.note ? ' ' + c.note + '.' : '') + (x.supps ? ' Supplements as usual.' : '');
   }
   return it.sort((a, b) => mins(a.t) - mins(b.t));
 }
@@ -312,6 +320,204 @@ function askClaude(d) {
     `</div></div>`;
 }
 
+/* ---------- Breakfast options ---------- */
+// plan.json meals[bf].options; the first is the plan's own breakfast (base).
+// Picking another writes a plan change {items, opt, note, by:'app'} for that
+// day, so it syncs, the shopping list and Claude (get_day_plan) see it, and
+// "Overnight oats" puts the plan back.
+const MK = ['k', 'p', 'c', 'f', 's', 'fi'];
+const r1 = v => Math.round(v * 10) / 10;
+const itemOf = (id, x = 1) => { const f = F[id], o = {food:id, name:f.n}; for (const k of MK) o[k] = r1(f[k] * x); return o; };
+function setBreakfast(d, id) {
+  const o = OPTS.find(q => q.id === id);
+  if (!o) return;
+  S.plan[d] = S.plan[d] || {};
+  S.plan[d].bf = id === OPTS[0].id ? {} : {items:o.foods.map(id => itemOf(id)), opt:o.id, note:o.name, by:'app'};
+  save();
+}
+
+/* ---------- Rest of the day ---------- */
+// Where the day is heading: logged + the plan's meals still to come (not
+// logged, not marked missed) + psyllium not taken yet, against the targets.
+// When it is off (protein or fiber short, calories over or under), it proposes
+// changes to the meals still to come; "Apply" writes them as plan changes
+// (by:'app', adj: why), which "Back to plan" undoes.
+const RB = {kcalOver:150, kcalUnder:250, protein:10, fiber:5};
+function dayTargets(d) {
+  const tr = getDay(d).train || WEEK[parse(d).getDay()].train, st = S.settings;
+  return {k:st.kcal - (LIGHT_DAYS.includes(tr) ? st.rest : 0), p:st.p, c:st.c, f:st.f, s:st.s, fi:st.fi};
+}
+function rebalance(d) {
+  const day = getDay(d), goal = dayTargets(d);
+  const missed = x => { const m = markOf(day, x.id); return !!m && m.s === 'missed'; };
+  const add = (t, o, x = 1) => { for (const k of MK) t[k] += (+o[k] || 0) * x; };
+  const base = totals(day), rest = [];
+  for (const x of planItems(d)) {
+    if (x.info || missed(x)) continue;
+    if (x.meal && !day.entries.some(e => e.meal === mealName(x.meal)))
+      rest.push({meal:x.meal, t:x.t, name:mealName(x.meal), items:x.changed ? x.changed.items.map(i => ({...i})) : mealFoods(MEALS.find(m => m.id === x.meal), d, x.choice, true).map(id => itemOf(id)), edits:[]});
+    for (const sid of x.supps || []) { const sp = SUPPS.find(q => q.id === sid); if (sp.food && !day.supps[sid]) add(base, F[sp.food]); }
+  }
+  const tot = () => { const t = {...base}; for (const r of all) for (const i of r.items) add(t, i); return t; };
+  // A meal more than 90 min past but not logged still counts as eaten (it
+  // was probably just not ticked), but only meals still ahead get changed.
+  const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
+  const all = rest.splice(0), before = tot(), notes = [];
+  rest.push(...all.filter(r => d !== today() || mins(r.t) >= nowM - 90));
+  const first = ids => rest.find(r => ids.includes(r.meal));
+  const last = ids => rest.slice().reverse().find(r => ids.includes(r.meal));
+  const put = (r, id, why, x = 1) => { r.items.push(itemOf(id, x)); r.edits.push(why); };
+
+  // Protein first: a whey scoop is the cheapest 16 g.
+  let gap = goal.p - tot().p;
+  if (gap > RB.protein && rest.length) {
+    const n = Math.min(2, Math.ceil((gap - 4) / 16));
+    for (let i = 0; i < n; i++) put(rest[Math.min(i, rest.length - 1)], 'whey', 'add whey 20 g (+16 g protein)');
+  }
+  // Calories over: trim carbs or fats in the meals still to come, latest meal
+  // first, so the next meal (often around training) stays as planned. The
+  // pre-workout banana is never cut. A half then a whole cut is one line.
+  let t = tot(), over = t.k - goal.k;
+  if (over > RB.kcalOver) {
+    const fatsFirst = (t.f - goal.f) * 9 > (t.c - goal.c) * 4;
+    const carbs = [['rice', .5, 'half the rice + quinoa'], ['rice100', .5, 'half the rice + quinoa'], ['sweetpot', .5, 'half the sweet potato'], ['bread2', .5, 'one slice of toast, not two'], ['rice', 1, 'no rice + quinoa'], ['rice100', 1, 'no rice + quinoa'], ['sweetpot', 1, 'no sweet potato']];
+    const fats = [['oil14', .5, 'half the oil'], ['oil10', .5, 'half the oil'], ['walnut', 1, 'skip the walnuts'], ['avocado', 1, 'skip the avocado']];
+    const cuts = fatsFirst ? fats.concat(carbs) : carbs.concat(fats);
+    for (const [id, frac, why] of cuts) {
+      for (const r of rest.slice().reverse()) {
+        if (over <= 75) break;
+        const i = r.items.findIndex(q => q.food === id && !(frac < 1 && q.half));
+        if (i < 0) continue;
+        const it = r.items[i], whole = frac === 1 || it.half, k = whole ? it.k : it.k * frac;
+        if (whole) r.items.splice(i, 1);
+        else { const h = itemOf(id, 1 - frac); h.name = F[id].n + ' (half)'; h.half = true; r.items[i] = h; }
+        r.cut = r.cut || {};
+        const prev = r.cut[id];
+        r.cut[id] = {why, k:(prev ? prev.k : 0) + k};
+        over -= k;
+      }
+    }
+    for (const r of rest) for (const c of Object.values(r.cut || {})) r.edits.push(`${c.why} (−${fmt(c.k)} kcal)`);
+    if (over > RB.kcalOver) notes.push(rest.length ? `Even so, about ${fmt(over)} kcal over: no extras for the rest of the day.` : `About ${fmt(over)} kcal over, with nothing left in the plan to trim. Tomorrow as planned; no need to make up for it.`);
+  } else if (-over > RB.kcalUnder) {
+    const r = first(['lunch', 'dinner']);
+    if (r) { put(r, 'rice100', 'add rice + quinoa 100 g (+125 kcal)'); over += F.rice100.k; }
+    const r2 = first(['bf', 'lunch', 'dinner']);
+    if (-over > RB.kcalUnder && r2) put(r2, 'banana', 'add a banana (+90 kcal)');
+  }
+  // Fiber last, so cuts above can't leave it short: vegetables, chia, psyllium.
+  let gap2 = goal.fi - tot().fi;
+  if (gap2 > RB.fiber) {
+    const r = first(['lunch', 'dinner']);
+    if (r) { put(r, 'veg150', 'add 150 g vegetables (+4 g fiber)'); gap2 -= F.veg150.fi; }
+    if (gap2 > 3 && rest.length) { put(rest[0], 'chia', 'add chia 10 g (+3 g fiber)'); gap2 -= F.chia.fi; }
+    const r2 = last(['dinner', 'night']);
+    if (gap2 > 3 && r2) put(r2, 'psy', 'add psyllium 5 g in a glass of water (+4 g fiber)');
+  }
+  for (const r of all) { delete r.cut; for (const i of r.items) delete i.half; }
+  const after = tot();
+  if (after.s > goal.s) notes.push(`Saturated fat is heading to ${fmt(after.s, 1)} g, over your ${fmt(goal.s)} g limit. Keep the rest of today's fat to olive oil, nuts and avocado: no cheese, paneer, butter, ghee or fried food.`);
+  if (!rest.length) {
+    if (goal.p - after.p > RB.protein) notes.push(`Protein is ${fmt(goal.p - after.p)} g short and the plan is done for today: a whey shake (20 g) closes 16 g of it.`);
+    if (goal.fi - after.fi > RB.fiber) notes.push(`Fiber is ${fmt(goal.fi - after.fi)} g short: an apple (4 g) or a glass of water with 5 g psyllium (4 g) helps.`);
+  }
+  return {goal, before, after, changes:rest.filter(r => r.edits.length), notes};
+}
+function applyRebalance(d) {
+  const rb = rebalance(d);
+  S.plan[d] = S.plan[d] || {};
+  for (const r of rb.changes) {
+    const cur = planChange(d, r.meal) || {};
+    const c = {items:r.items.map(i => { const o = {name:i.name}; if (i.food) o.food = i.food; if (i.est) o.est = true; for (const k of MK) o[k] = r1(+i[k] || 0); return o; }),
+      by:'app', adj:[cur.adj, r.edits.join('; ')].filter(Boolean).join('; '), note:cur.opt ? cur.note : 'Rebalanced'};
+    if (cur.opt) c.opt = cur.opt;
+    if (cur.from || (cur.items && cur.items.length && !cur.opt && !cur.adj)) c.from = cur.from || cur.by || 'app';   // built on someone's change, not the plan
+    S.plan[d][r.meal] = c;
+  }
+  save();
+}
+function viewRebalance(d) {
+  const rb = rebalance(d);
+  if (!rb.changes.length && !rb.notes.length) return '';
+  const g = rb.goal, line = t => `${fmt(t.k)} / ${fmt(g.k)} kcal · protein ${fmt(t.p)} / ${fmt(g.p)} g · fiber ${fmt(t.fi)} / ${fmt(g.fi)} g`;
+  let h = `<div class="card" id="rb"><h2>${d === today() ? 'Rest of today' : 'Rest of ' + parse(d).toLocaleDateString('en-US', {weekday:'long'})}</h2>
+    <div class="small mute">Heading for ${line(rb.before)}.</div>`;
+  if (rb.changes.length) {
+    h += `<div style="margin:8px 0">` + rb.changes.map(r => `<div class="small" style="margin:4px 0"><strong>${esc(r.name)}:</strong> ${esc(r.edits.join('; '))}</div>`).join('') + `</div>
+      <div class="small mute">With these: ${line(rb.after)}.</div>
+      <button class="primary full" data-act="rbapply" style="margin-top:8px">Apply to the plan</button>`;
+  }
+  h += rb.notes.map(n => `<div class="note small" style="margin-top:8px">${esc(n)}</div>`).join('');
+  return h + `</div>`;
+}
+
+/* ---------- Food picker: log what you actually ate ---------- */
+// Plan foods and plan.json's library (typical portions of everyday food), in
+// ½ to 3 portions. Entries keep src 'lib:<id>' or 'food:<id>' for "Recent".
+const FRAC = {0.5:'½', 1:'1', 1.5:'1½', 2:'2', 3:'3'};
+function srcFood(key) {
+  const [t, id] = String(key).split(':');
+  if (t === 'lib') return LIB.find(x => x.id === id) || null;
+  return F[id] ? {id, ...F[id]} : null;
+}
+function recentFoods() {
+  const out = [];
+  for (let i = 0; i < 21 && out.length < 8; i++) {
+    const day = S.days[addDays(today(), -i)];
+    if (day) for (const e of day.entries.slice().reverse()) if (/^(lib|food):/.test(e.src || '') && srcFood(e.src) && !out.includes(e.src) && out.length < 8) out.push(e.src);
+  }
+  for (const id of ['roti', 'dal', 'whiterice', 'sabzi', 'curd', 'idli', 'dosa', 'pizza']) if (out.length < 8 && !out.includes('lib:' + id)) out.push('lib:' + id);
+  return out;
+}
+function fpResults() {
+  const q = ui.fp.q.trim().toLowerCase();
+  let keys;
+  if (!q) keys = recentFoods();
+  else {
+    const all = LIB.map(l => ['lib:' + l.id, l.n]).concat(Object.keys(F).map(id => ['food:' + id, F[id].n]));
+    const words = q.split(/\s+/);
+    keys = all.filter(([, n]) => words.every(w => n.toLowerCase().includes(w)))
+      .sort((a, b) => (a[1].toLowerCase().startsWith(q) ? 0 : 1) - (b[1].toLowerCase().startsWith(q) ? 0 : 1)).slice(0, 12).map(a => a[0]);
+  }
+  if (!keys.length) return `<div class="small mute">No match. Use Quick add on the Today tab with your own numbers.</div>`;
+  return keys.map(k => { const f = srcFood(k);
+    return `<button class="fprow" data-act="fpadd" data-id="${esc(k)}"><span>${esc(f.n)}</span><span class="mute small">${fmt(f.k)} kcal · ${fmt(f.p)} g P</span></button>`; }).join('');
+}
+function viewPicker(chooseMeal) {
+  const fp = ui.fp, tot = {k:0, p:0, fi:0};
+  let h = `<div class="fp">`;
+  if (chooseMeal) h += `<div class="chips" style="margin-bottom:8px">` + ['Breakfast', 'Lunch', 'Dinner', 'Snack'].map(m =>
+    `<button class="chip${fp.meal === m ? ' primary' : ''}" data-act="fpmeal" data-id="${m}" aria-pressed="${fp.meal === m}">${m}</button>`).join('') + `</div>`;
+  h += `<input id="fp-q" type="search" placeholder="Search: roti, dal, pizza, banana…" value="${esc(fp.q)}" autocomplete="off" aria-label="Search foods">
+    <div class="small mute" style="margin:6px 0 2px">Tap what you ate, then set the portion.</div><div id="fp-res">${fpResults()}</div>`;
+  if (fp.basket.length) {
+    h += `<div class="meal">Logging as ${esc(fp.meal)}</div>`;
+    fp.basket.forEach((b, i) => {
+      const f = srcFood(b.key); tot.k += f.k * b.x; tot.p += f.p * b.x; tot.fi += f.fi * b.x;
+      h += `<div class="fpb"><div class="row between"><span>${esc(f.n)}</span><button class="x" data-act="fpdel" data-id="${i}" aria-label="Remove ${esc(f.n)}">×</button></div>
+        <div class="chips">` + [0.5, 1, 1.5, 2, 3].map(v => `<button class="chip${b.x === v ? ' primary' : ''}" data-act="fpport" data-id="${i}" data-n="${v}" aria-pressed="${b.x === v}" aria-label="${v} portions">${FRAC[v]}</button>`).join('') +
+        `<span class="mute small" style="align-self:center">${fmt(f.k * b.x)} kcal</span></div></div>`;
+    });
+    h += `<div class="small" style="margin:8px 0 0">Total ${fmt(tot.k)} kcal · ${fmt(tot.p)} g protein · ${fmt(tot.fi)} g fiber</div>`;
+  }
+  const n = fp.basket.length;
+  h += `<div class="row" style="margin-top:10px"><button class="primary grow" data-act="fplog"${n ? '' : ' disabled'}>Log${n ? ' ' + n + ' item' + (n === 1 ? '' : 's') : ''}</button><button class="grow" data-act="fpclose">Cancel</button></div></div>`;
+  return h;
+}
+function logPicked() {
+  const fp = ui.fp;
+  edit(ui.date, d => {
+    for (const b of fp.basket) {
+      const f = srcFood(b.key), e = {id:uid(), meal:fp.meal, name:f.n + (b.x !== 1 ? ' × ' + FRAC[b.x] : ''), src:b.key};
+      for (const k of MK) e[k] = r1(f[k] * b.x);
+      d.entries.push(e);
+    }
+    if (fp.step && d.marks && d.marks[fp.step] && d.marks[fp.step].s === 'missed') d.marks[fp.step].s = '';
+  });
+  ui.fp = null;
+}
+const mealNow = () => { const h = new Date().getHours(); return h < 11 ? 'Breakfast' : h < 15 ? 'Lunch' : h < 17 ? 'Snack' : 'Dinner'; };
+
 function viewPlan() {
   const d = ui.date, day = getDay(d), w = WEEK[parse(d).getDay()];
   const isToday = d === today();
@@ -322,11 +528,12 @@ function viewPlan() {
   const next = isToday ? items.find(x => !x.info && !itemDone(day, x) && !missed(x) && mins(x.t) >= nowM - 90) : null;
   const trackable = items.filter(x => !x.info), doneN = trackable.filter(x => itemDone(day, x)).length;
   const missedN = trackable.filter(x => !itemDone(day, x) && missed(x)).length;
-  const t = totals(day), kt = kcalTarget(day);
+  const t = totals(day), kt = dayTargets(d).k;   // the planned training's target until training is logged
   const label = (isToday ? 'Today, ' : '') + parse(d).toLocaleDateString('en-US', {weekday:'long', month:'short', day:'numeric'});
   let h = `<div class="row between" style="margin-bottom:10px"><button data-act="day" data-n="-1" aria-label="Previous day">‹</button><strong>${esc(label)}</strong><button data-act="day" data-n="1" aria-label="Next day">›</button></div>`;
   h += `<div class="card"><div class="row between"><div><div class="mute small">${esc(w.train)}${w.rest ? ' · rest-day calories' : ''}</div><strong>${doneN} of ${trackable.length} done${missedN ? `, ${missedN} missed` : ''}</strong></div><div style="text-align:right"><strong>${fmt(t.k)} / ${fmt(kt)} kcal</strong><div class="mute small">${fmt(t.p)} / ${fmt(S.settings.p)} g protein</div></div></div>`;
   h += `<div class="bar" style="margin-top:10px"><i style="width:${Math.round(doneN / trackable.length * 100)}%"></i></div></div>`;
+  if (d >= today()) h += viewRebalance(d);
   h += askClaude(d);
   h += `<div class="chips" style="margin:-4px 0 12px"><button class="chip" data-act="tab" data-id="shop">Shopping list (7 days)</button></div>`;
   h += `<div class="card plan">`;
@@ -340,11 +547,22 @@ function viewPlan() {
       <div class="small mute">${esc(x.detail)}</div>`;
     if (mk && mk.n && ui.mark !== x.id) h += `<div class="mnote small">“${esc(mk.n)}”</div>`;
     if (x.weight) h += `<div class="row" style="margin-top:6px"><input id="f-weight" data-field="weight" inputmode="decimal" placeholder="Weight kg" value="${esc(day.weight)}" style="max-width:130px"></div>`;
+    const sb = (act, id, label) => `<button class="x small" style="font-size:13px;padding:4px 0;margin-right:14px" data-act="${act}" data-id="${id}">${label}</button>`;
     if (x.choice && ui.pick === 'plan-' + x.meal) {
       const m = MEALS.find(q => q.id === x.meal);
       h += `<div class="chips">` + m.choices.map(c => `<button class="chip" data-act="addmeal" data-id="${m.id}" data-choice="${c}" data-plan="1">${esc(F[c].n)}</button>`).join('') + `<button class="chip" data-act="pick" data-id="">Cancel</button></div>`;
-    } else if (x.choice && !done) h += `<button class="x small" style="font-size:13px;padding:4px 0" data-act="pick" data-id="plan-${x.meal}">Swap protein</button>`;
-    else if (x.changed && !done) h += `<button class="x small" style="font-size:13px;padding:4px 0" data-act="unplan" data-id="${x.meal}">Back to plan</button>`;
+    } else if (x.meal === 'bf' && OPTS.length > 1 && ui.pick === 'plan-bf') {
+      const cur = x.opt || OPTS[0].id;
+      h += `<div class="chips">` + OPTS.map(o => `<button class="chip${o.id === cur ? ' primary' : ''}" data-act="bfopt" data-id="${o.id}" aria-pressed="${o.id === cur}">${esc(o.name)}</button>`).join('') + `<button class="chip" data-act="pick" data-id="">Cancel</button></div>`;
+    } else if (x.meal && !done && !(ui.fp && ui.fp.step === x.id)) {
+      let b = '';
+      if (x.meal === 'bf' && OPTS.length > 1) b += sb('pick', 'plan-bf', 'Change breakfast');
+      if (x.choice) b += sb('pick', 'plan-' + x.meal, 'Swap protein');
+      else if (x.changed && !x.opt) b += sb('unplan', x.meal, 'Back to plan');
+      b += sb('fpopen', x.id, 'Ate something else');
+      h += `<div style="display:flex;flex-wrap:wrap">${b}</div>`;
+    }
+    if (ui.fp && ui.fp.step === x.id) h += viewPicker(false);
     if (!x.info && ui.mark === x.id) {
       const cur = mk ? mk.s : '';
       h += `<div class="chips">` + (done ? [] : ['missed']).concat(['partly']).map(st =>
@@ -466,20 +684,27 @@ function viewToday() {
   h += `<div class="row" style="margin-top:10px"><button class="chip" data-act="water" data-n="250">+250 ml</button><button class="chip" data-act="water" data-n="500">+500 ml</button><button class="chip" data-act="water" data-n="-250">−250</button></div></div>`;
 
   h += `<div class="card"><h2>Log a meal</h2>`;
+  if (ui.fp && !ui.fp.step) h += viewPicker(true);
+  else h += `<button class="primary full" data-act="fpopen" data-id="" style="margin-bottom:8px">+ Log what you actually ate</button>`;
   for (const m of MEALS) {
     const base = sum(m.base.map(id => F[id].k));
-    if (ui.pick === m.id) {
+    if (ui.pick === m.id && m.options) {
+      h += `<div class="meal">${m.name}: which one?</div><div class="chips">` +
+        m.options.map(o => `<button class="chip primary" data-act="addopt" data-id="${o.id}">${esc(o.name)}</button>`).join('') +
+        `<button class="chip" data-act="pick" data-id="">Cancel</button></div>`;
+    } else if (ui.pick === m.id) {
       h += `<div class="meal">${m.name}: choose protein</div><div class="chips">` +
         m.choices.map(c => `<button class="chip primary" data-act="addmeal" data-id="${m.id}" data-choice="${c}">${esc(F[c].n)}</button>`).join('') +
         `<button class="chip" data-act="pick" data-id="">Cancel</button></div>`;
     } else {
-      h += `<div class="row" style="margin:6px 0"><button class="grow" style="text-align:left" data-act="${m.choices ? 'pick' : 'addmeal'}" data-id="${m.id}">+ ${m.name}</button><span class="mute small">~${fmt(base)}${m.choices ? '+' : ''} kcal</span></div>`;
+      h += `<div class="row" style="margin:6px 0"><button class="grow" style="text-align:left" data-act="${m.choices || (m.options && m.options.length > 1) ? 'pick' : 'addmeal'}" data-id="${m.id}">+ ${m.name}</button><span class="mute small">~${fmt(base)}${m.choices ? '+' : ''} kcal</span></div>`;
     }
   }
   h += `<div class="meal">Quick add</div>
     <input id="qa-name" placeholder="Name (e.g. restaurant dinner)" style="margin-bottom:8px">
     <div class="grid3"><input id="qa-k" inputmode="decimal" placeholder="kcal"><input id="qa-p" inputmode="decimal" placeholder="protein g"><input id="qa-c" inputmode="decimal" placeholder="carbs g"></div>
-    <div class="grid3" style="margin-top:8px"><input id="qa-f" inputmode="decimal" placeholder="fat g"><input id="qa-s" inputmode="decimal" placeholder="sat fat g"><button class="primary" data-act="quick">Add</button></div></div>`;
+    <div class="grid3" style="margin-top:8px"><input id="qa-f" inputmode="decimal" placeholder="fat g"><input id="qa-s" inputmode="decimal" placeholder="sat fat g"><input id="qa-fi" inputmode="decimal" placeholder="fiber g"></div>
+    <button class="full" data-act="quick" style="margin-top:8px">Add</button></div>`;
 
   h += `<div class="card"><h2>Logged</h2>`;
   if (!day.entries.length) h += `<div class="mute small">Nothing logged yet.</div>`;
@@ -1023,8 +1248,26 @@ function onClick(ev) {
   if (!el) return;
   const act = el.dataset.act, id = el.dataset.id, n = el.dataset.n;
   if (COACH_ACTS.has(act)) { coachAction(act, id); return; }
-  if (act === 'tab') { ui.tab = id; ui.pick = null; ui.mark = null; render(); window.scrollTo(0, 0); }
-  else if (act === 'day') { ui.date = addDays(ui.date, Number(n)); ui.pick = null; ui.mark = null; render(); }
+  if (act === 'tab') { ui.tab = id; ui.pick = null; ui.mark = null; ui.fp = null; render(); window.scrollTo(0, 0); }
+  else if (act === 'day') { ui.date = addDays(ui.date, Number(n)); ui.pick = null; ui.mark = null; ui.fp = null; render(); }
+  else if (act === 'bfopt') { setBreakfast(ui.date, id); ui.pick = null; render(); }
+  else if (act === 'addopt') { const o = OPTS.find(q => q.id === id); ui.pick = null; if (o) addFoods(o.foods, BF.name); render(); }
+  else if (act === 'rbapply') { applyRebalance(ui.date); render(); }
+  else if (act === 'fpopen') {
+    const x = id && planItems(ui.date).find(q => q.id === id);
+    ui.fp = {meal:x ? mealName(x.meal) : mealNow(), step:x ? x.id : null, q:'', basket:[]}; ui.pick = null; render();
+  }
+  else if (act === 'fpmeal') { ui.fp.meal = id; render(); }
+  else if (act === 'fpadd') { const b = ui.fp.basket.find(q => q.key === id); if (b) b.x = Math.min(3, b.x + 1); else ui.fp.basket.push({key:id, x:1}); render(); }
+  else if (act === 'fpport') { ui.fp.basket[Number(id)].x = Number(n); render(); }
+  else if (act === 'fpdel') { ui.fp.basket.splice(Number(id), 1); render(); }
+  else if (act === 'fpclose') { ui.fp = null; render(); }
+  else if (act === 'fplog') {
+    if (!ui.fp.basket.length) return;
+    logPicked(); render();
+    const rb = ui.tab === 'plan' && document.getElementById('rb');
+    if (rb) rb.scrollIntoView({behavior:'smooth', block:'start'});
+  }
   else if (act === 'water') { edit(ui.date, d => { d.water = Math.max(0, d.water + Number(n)); }); render(); }
   else if (act === 'pick') { ui.pick = id || null; render(); }
   else if (act === 'addmeal') {
@@ -1056,7 +1299,7 @@ function onClick(ev) {
     const name = document.getElementById('qa-name').value.trim() || 'Quick add';
     const k = g('k');
     if (!k && !g('p')) return;
-    edit(ui.date, d => d.entries.push({id:uid(), meal:'Quick add', name, k, p:g('p'), c:g('c'), f:g('f'), s:g('s'), fi:0, src:null}));
+    edit(ui.date, d => d.entries.push({id:uid(), meal:'Quick add', name, k, p:g('p'), c:g('c'), f:g('f'), s:g('s'), fi:g('fi'), src:null}));
     render();
   }
   else if (act === 'export') {
@@ -1116,7 +1359,11 @@ function onChange(ev) {
 
 document.addEventListener('click', onClick);
 document.addEventListener('change', onChange);
-document.addEventListener('input', ev => { const id = ev.target && ev.target.id; if (id && (id.startsWith('wk-') || id.startsWith('cm-'))) coach.draft[id] = ev.target.value; });
+document.addEventListener('input', ev => {
+  const id = ev.target && ev.target.id;
+  if (id === 'fp-q' && ui.fp) { ui.fp.q = ev.target.value; const r = document.getElementById('fp-res'); if (r) r.innerHTML = fpResults(); return; }
+  if (id && (id.startsWith('wk-') || id.startsWith('cm-'))) coach.draft[id] = ev.target.value;
+});
 render();
 
 /* midnight rollover: if the app stays open overnight, jump to the new day */
@@ -1138,5 +1385,5 @@ scheduleSync(300);
 if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-window.__tracker = {S: () => S, Y: () => Y, sync, save, F, MEALS, analysis, totals, planItems, itemDone, ui}; // for tests
+window.__tracker = {S: () => S, Y: () => Y, sync, save, F, MEALS, analysis, totals, planItems, itemDone, ui, rebalance}; // for tests
 })();

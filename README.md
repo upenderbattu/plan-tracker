@@ -18,6 +18,9 @@ Install on your phone: iPhone Safari → Share → Add to Home Screen. Android C
 
 `api/` is a small Go service that serves the app and adds what needs a server:
 
+- **Breakfast options**: Overnight oats, Avocado toast + tofu, Ragi malt, Moong dal chilla (plan.json meals[bf].options), each close to the same protein and fiber. "Change breakfast" on the Plan tab picks one for that day; the numbers, shopping list and Claude follow.
+- **Log what you actually ate**: a food list (plan foods plus about 70 everyday dishes) with ½ to 3 portions, from the Today tab or "Ate something else" on a Plan meal. Quick add takes fiber too.
+- **Rest of today** (Plan tab): where the day is heading against your targets, with suggested changes to the meals still to come; "Apply to the plan" writes them, "Back to plan" undoes them.
 - **Coach** (password login, 30-day session cookie): post one workout per day for the next two weeks, copy last week's, reset the trainee link. **Plan a week** fills Monday to Sunday (this week or next) on one screen and saves it with one tap; empty days are rest days, clearing a saved day deletes it.
 - **Measurements** (flag `measurements`, Off / Pilot / Everyone in the Coach tab): each trainee logs weight (kg) and chest, waist, hips, arm, thigh (cm) on /t and sees their own history and change since the first entry; only they and the coach see it. The coach can add or fix anyone's entries under Trainee accounts → Measurements.
 - **Trainees** (no account): the private link `/w/<token>` shows today's and tomorrow's workout, nothing else. Resetting the link revokes the old one.

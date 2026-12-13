@@ -261,6 +261,51 @@
    "f": 3.5,
    "s": 0.5,
    "fi": 0.4
+  },
+  "bread2": {
+   "n": "Whole-grain bread, 2 slices (70 g)",
+   "k": 180,
+   "p": 8,
+   "c": 30,
+   "f": 2.5,
+   "s": 0.5,
+   "fi": 5
+  },
+  "ragi40": {
+   "n": "Ragi (finger millet) flour, 40 g",
+   "k": 136,
+   "p": 2.9,
+   "c": 29,
+   "f": 0.5,
+   "s": 0.1,
+   "fi": 4.5
+  },
+  "soy250": {
+   "n": "Unsweetened soy milk, 250 ml",
+   "k": 83,
+   "p": 8.3,
+   "c": 2.5,
+   "f": 4.2,
+   "s": 0.7,
+   "fi": 0.8
+  },
+  "moong60": {
+   "n": "Moong dal, 60 g dry (soaked, ground)",
+   "k": 208,
+   "p": 14.4,
+   "c": 37,
+   "f": 0.7,
+   "s": 0.2,
+   "fi": 9.8
+  },
+  "veg150": {
+   "n": "Extra vegetables, 150 g",
+   "k": 48,
+   "p": 2.4,
+   "c": 9,
+   "f": 0.3,
+   "s": 0.1,
+   "fi": 3.6
   }
  },
  "meals": [
@@ -285,6 +330,62 @@
     "soy150",
     "blueb",
     "walnut"
+   ],
+   "options": [
+    {
+     "id": "oats",
+     "name": "Overnight oats",
+     "foods": [
+      "oats",
+      "chia",
+      "flax",
+      "hemp",
+      "cottage",
+      "soy150",
+      "blueb",
+      "walnut"
+     ],
+     "detail": "Overnight oats 50 g with chia, flax, hemp, cottage cheese, soy milk, blueberries, walnuts."
+    },
+    {
+     "id": "avotoast",
+     "name": "Avocado toast + tofu",
+     "foods": [
+      "bread2",
+      "avocado",
+      "tofu200",
+      "hemp",
+      "chia",
+      "blueb"
+     ],
+     "detail": "2 slices whole-grain toast with avocado 50 g, tofu 200 g pan-fried or scrambled with pepper and chili flakes, hemp and chia sprinkled on top. Blueberries 80 g on the side."
+    },
+    {
+     "id": "ragi",
+     "name": "Ragi malt",
+     "foods": [
+      "ragi40",
+      "soy250",
+      "whey",
+      "flax",
+      "chia",
+      "walnut",
+      "blueb"
+     ],
+     "detail": "Ragi flour 40 g cooked in soy milk 250 ml with cardamom, no sugar. Let it cool a little, then stir in whey 20 g, flax and chia. Walnuts 15 g and blueberries 80 g on the side."
+    },
+    {
+     "id": "chilla",
+     "name": "Moong dal chilla",
+     "foods": [
+      "moong60",
+      "tofu150",
+      "veg250",
+      "oil10",
+      "blueb"
+     ],
+     "detail": "Moong dal 60 g soaked and ground into 2-3 chillas with ginger, green chili and cumin, cooked in 2 tsp oil. Fill with tofu 150 g crumbled and onion, tomato, spinach (250 g veg). Blueberries 80 g after."
+    }
    ]
   },
   {
@@ -638,6 +739,22 @@
     "n": "Psyllium husk",
     "u": "g",
     "g": "Powders"
+   },
+   "bread": {
+    "n": "Whole-grain bread",
+    "u": "g",
+    "g": "Grains and pantry",
+    "each": 35
+   },
+   "ragi": {
+    "n": "Ragi (finger millet) flour",
+    "u": "g",
+    "g": "Grains and pantry"
+   },
+   "moong": {
+    "n": "Moong dal (split, yellow)",
+    "u": "g",
+    "g": "Grains and pantry"
    }
   },
   "uses": {
@@ -828,7 +945,727 @@
      "lemon",
      0.5
     ]
+   ],
+   "bread2": [
+    [
+     "bread",
+     70
+    ]
+   ],
+   "ragi40": [
+    [
+     "ragi",
+     40
+    ]
+   ],
+   "soy250": [
+    [
+     "soymilk",
+     250
+    ]
+   ],
+   "moong60": [
+    [
+     "moong",
+     60
+    ]
+   ],
+   "veg150": [
+    [
+     "veg",
+     150
+    ]
    ]
   }
- }
+ },
+ "_library": "Foods for logging what you actually ate (Today tab and \"Ate something else\" on the Plan tab), one typical portion each; the app offers 1/2 to 3 portions. Typical values: restaurant portions vary. nv = meat, fish or eggs. Not in the shopping list.",
+ "library": [
+  {
+   "id": "roti",
+   "n": "Roti / chapati, 1 medium",
+   "k": 110,
+   "p": 3.5,
+   "c": 19,
+   "f": 2.5,
+   "s": 0.4,
+   "fi": 3
+  },
+  {
+   "id": "paratha",
+   "n": "Plain paratha, 1",
+   "k": 260,
+   "p": 5,
+   "c": 33,
+   "f": 12,
+   "s": 3,
+   "fi": 4
+  },
+  {
+   "id": "alooparatha",
+   "n": "Aloo paratha, 1",
+   "k": 300,
+   "p": 6,
+   "c": 42,
+   "f": 12,
+   "s": 3.5,
+   "fi": 4.5
+  },
+  {
+   "id": "naan",
+   "n": "Naan, 1",
+   "k": 260,
+   "p": 8,
+   "c": 45,
+   "f": 5,
+   "s": 1.5,
+   "fi": 2
+  },
+  {
+   "id": "whiterice",
+   "n": "White rice, cooked, 1 cup (160 g)",
+   "k": 205,
+   "p": 4.2,
+   "c": 45,
+   "f": 0.4,
+   "s": 0.1,
+   "fi": 0.6
+  },
+  {
+   "id": "brownrice",
+   "n": "Brown rice, cooked, 1 cup (195 g)",
+   "k": 218,
+   "p": 4.5,
+   "c": 46,
+   "f": 1.6,
+   "s": 0.3,
+   "fi": 3.5
+  },
+  {
+   "id": "jeerarice",
+   "n": "Jeera / fried rice, 1 cup",
+   "k": 260,
+   "p": 4.5,
+   "c": 45,
+   "f": 7,
+   "s": 1.2,
+   "fi": 1
+  },
+  {
+   "id": "dal",
+   "n": "Dal (tadka), 1 bowl (200 g)",
+   "k": 230,
+   "p": 12,
+   "c": 30,
+   "f": 7,
+   "s": 2,
+   "fi": 7
+  },
+  {
+   "id": "rajma",
+   "n": "Rajma curry, 1 bowl (200 g)",
+   "k": 240,
+   "p": 11,
+   "c": 32,
+   "f": 7,
+   "s": 1.2,
+   "fi": 9
+  },
+  {
+   "id": "chole",
+   "n": "Chole, 1 bowl (200 g)",
+   "k": 280,
+   "p": 12,
+   "c": 36,
+   "f": 10,
+   "s": 1.5,
+   "fi": 10
+  },
+  {
+   "id": "sambar",
+   "n": "Sambar, 1 bowl (200 g)",
+   "k": 130,
+   "p": 6,
+   "c": 18,
+   "f": 4,
+   "s": 0.6,
+   "fi": 5
+  },
+  {
+   "id": "sabzi",
+   "n": "Mixed veg sabzi, 1 bowl (150 g)",
+   "k": 150,
+   "p": 4,
+   "c": 14,
+   "f": 9,
+   "s": 1.4,
+   "fi": 5
+  },
+  {
+   "id": "alooGobi",
+   "n": "Aloo gobi, 1 bowl (150 g)",
+   "k": 170,
+   "p": 4,
+   "c": 18,
+   "f": 9,
+   "s": 1.3,
+   "fi": 4
+  },
+  {
+   "id": "bhindi",
+   "n": "Bhindi fry, 1 bowl (150 g)",
+   "k": 160,
+   "p": 3,
+   "c": 12,
+   "f": 11,
+   "s": 1.5,
+   "fi": 5
+  },
+  {
+   "id": "palakpaneer",
+   "n": "Palak paneer, 1 bowl (200 g)",
+   "k": 320,
+   "p": 15,
+   "c": 10,
+   "f": 25,
+   "s": 12,
+   "fi": 4
+  },
+  {
+   "id": "paneerbm",
+   "n": "Paneer butter masala, 1 bowl (200 g)",
+   "k": 450,
+   "p": 16,
+   "c": 14,
+   "f": 36,
+   "s": 18,
+   "fi": 3
+  },
+  {
+   "id": "paneer",
+   "n": "Paneer, 100 g",
+   "k": 265,
+   "p": 18,
+   "c": 3.5,
+   "f": 20,
+   "s": 13,
+   "fi": 0
+  },
+  {
+   "id": "curd",
+   "n": "Curd / dahi (whole milk), 1 cup (200 g)",
+   "k": 122,
+   "p": 7,
+   "c": 9.4,
+   "f": 6.6,
+   "s": 4.2,
+   "fi": 0
+  },
+  {
+   "id": "raita",
+   "n": "Raita, 1 bowl (150 g)",
+   "k": 90,
+   "p": 4.5,
+   "c": 7,
+   "f": 4.5,
+   "s": 2.8,
+   "fi": 0.5
+  },
+  {
+   "id": "idli",
+   "n": "Idli, 1",
+   "k": 58,
+   "p": 2,
+   "c": 12,
+   "f": 0.2,
+   "s": 0,
+   "fi": 0.6
+  },
+  {
+   "id": "dosa",
+   "n": "Plain dosa, 1",
+   "k": 170,
+   "p": 4,
+   "c": 28,
+   "f": 5,
+   "s": 0.8,
+   "fi": 1.2
+  },
+  {
+   "id": "masaladosa",
+   "n": "Masala dosa, 1",
+   "k": 380,
+   "p": 7,
+   "c": 55,
+   "f": 15,
+   "s": 4,
+   "fi": 4
+  },
+  {
+   "id": "poha",
+   "n": "Poha, 1 plate (200 g)",
+   "k": 270,
+   "p": 5,
+   "c": 45,
+   "f": 8,
+   "s": 1,
+   "fi": 2.5
+  },
+  {
+   "id": "upma",
+   "n": "Upma, 1 plate (200 g)",
+   "k": 280,
+   "p": 7,
+   "c": 40,
+   "f": 10,
+   "s": 1.5,
+   "fi": 3
+  },
+  {
+   "id": "khichdi",
+   "n": "Khichdi, 1 bowl (250 g)",
+   "k": 290,
+   "p": 11,
+   "c": 48,
+   "f": 6,
+   "s": 2,
+   "fi": 6
+  },
+  {
+   "id": "vegbiryani",
+   "n": "Veg biryani, 1 plate (300 g)",
+   "k": 450,
+   "p": 10,
+   "c": 65,
+   "f": 15,
+   "s": 4,
+   "fi": 5
+  },
+  {
+   "id": "chkbiryani",
+   "n": "Chicken biryani, 1 plate (300 g)",
+   "k": 520,
+   "p": 28,
+   "c": 60,
+   "f": 18,
+   "s": 5,
+   "fi": 3,
+   "nv": true
+  },
+  {
+   "id": "butterchk",
+   "n": "Butter chicken, 1 bowl (200 g)",
+   "k": 430,
+   "p": 30,
+   "c": 12,
+   "f": 29,
+   "s": 13,
+   "fi": 2,
+   "nv": true
+  },
+  {
+   "id": "chkcurry",
+   "n": "Chicken curry, 1 bowl (200 g)",
+   "k": 300,
+   "p": 28,
+   "c": 8,
+   "f": 17,
+   "s": 4,
+   "fi": 2,
+   "nv": true
+  },
+  {
+   "id": "tandoori",
+   "n": "Tandoori chicken, 150 g",
+   "k": 260,
+   "p": 40,
+   "c": 4,
+   "f": 9,
+   "s": 2.5,
+   "fi": 1,
+   "nv": true
+  },
+  {
+   "id": "fishcurry",
+   "n": "Fish curry, 1 bowl (200 g)",
+   "k": 260,
+   "p": 26,
+   "c": 8,
+   "f": 14,
+   "s": 3,
+   "fi": 1.5,
+   "nv": true
+  },
+  {
+   "id": "samosa",
+   "n": "Samosa, 1",
+   "k": 260,
+   "p": 4,
+   "c": 30,
+   "f": 14,
+   "s": 3,
+   "fi": 2.5
+  },
+  {
+   "id": "pakora",
+   "n": "Pakora / bhaji, 100 g",
+   "k": 300,
+   "p": 7,
+   "c": 28,
+   "f": 18,
+   "s": 2.5,
+   "fi": 4
+  },
+  {
+   "id": "chai",
+   "n": "Masala chai with sugar, 1 cup",
+   "k": 90,
+   "p": 3,
+   "c": 12,
+   "f": 3,
+   "s": 1.8,
+   "fi": 0
+  },
+  {
+   "id": "sweet",
+   "n": "Indian sweet (gulab jamun, ladoo), 1",
+   "k": 150,
+   "p": 2,
+   "c": 22,
+   "f": 6,
+   "s": 3,
+   "fi": 0.3
+  },
+  {
+   "id": "banana1",
+   "n": "Banana, 1 medium",
+   "k": 105,
+   "p": 1.3,
+   "c": 27,
+   "f": 0.4,
+   "s": 0.1,
+   "fi": 3.1
+  },
+  {
+   "id": "apple",
+   "n": "Apple, 1 medium",
+   "k": 95,
+   "p": 0.5,
+   "c": 25,
+   "f": 0.3,
+   "s": 0.1,
+   "fi": 4.4
+  },
+  {
+   "id": "orange",
+   "n": "Orange, 1",
+   "k": 62,
+   "p": 1.2,
+   "c": 15,
+   "f": 0.2,
+   "s": 0,
+   "fi": 3.1
+  },
+  {
+   "id": "mango",
+   "n": "Mango, 1 cup",
+   "k": 100,
+   "p": 1.4,
+   "c": 25,
+   "f": 0.6,
+   "s": 0.1,
+   "fi": 2.6
+  },
+  {
+   "id": "grapes",
+   "n": "Grapes, 1 cup",
+   "k": 104,
+   "p": 1.1,
+   "c": 27,
+   "f": 0.2,
+   "s": 0.1,
+   "fi": 1.4
+  },
+  {
+   "id": "almonds",
+   "n": "Almonds, 20 g",
+   "k": 116,
+   "p": 4.2,
+   "c": 4.3,
+   "f": 10,
+   "s": 0.8,
+   "fi": 2.5
+  },
+  {
+   "id": "peanuts",
+   "n": "Peanuts, roasted, 30 g",
+   "k": 175,
+   "p": 7.5,
+   "c": 5,
+   "f": 15,
+   "s": 2,
+   "fi": 2.5
+  },
+  {
+   "id": "pb",
+   "n": "Peanut butter, 1 tbsp",
+   "k": 95,
+   "p": 3.5,
+   "c": 3.5,
+   "f": 8,
+   "s": 1.6,
+   "fi": 1
+  },
+  {
+   "id": "greekyog",
+   "n": "Greek yogurt, plain nonfat, 170 g",
+   "k": 100,
+   "p": 17,
+   "c": 6,
+   "f": 0.7,
+   "s": 0.2,
+   "fi": 0
+  },
+  {
+   "id": "milk",
+   "n": "Milk (2%), 1 cup",
+   "k": 122,
+   "p": 8,
+   "c": 12,
+   "f": 4.8,
+   "s": 3,
+   "fi": 0
+  },
+  {
+   "id": "boiledegg",
+   "n": "Boiled egg, 1",
+   "k": 72,
+   "p": 6.3,
+   "c": 0.4,
+   "f": 4.8,
+   "s": 1.6,
+   "fi": 0,
+   "nv": true
+  },
+  {
+   "id": "protbar",
+   "n": "Protein bar, 1 (60 g)",
+   "k": 220,
+   "p": 20,
+   "c": 22,
+   "f": 7,
+   "s": 3,
+   "fi": 5
+  },
+  {
+   "id": "bread1",
+   "n": "Whole-grain bread, 1 slice",
+   "k": 90,
+   "p": 4,
+   "c": 15,
+   "f": 1.2,
+   "s": 0.3,
+   "fi": 2.5
+  },
+  {
+   "id": "salad",
+   "n": "Salad bowl with dressing",
+   "k": 200,
+   "p": 4,
+   "c": 12,
+   "f": 15,
+   "s": 2.5,
+   "fi": 5
+  },
+  {
+   "id": "pizza",
+   "n": "Pizza, 1 large slice (cheese)",
+   "k": 285,
+   "p": 12,
+   "c": 36,
+   "f": 10,
+   "s": 4.5,
+   "fi": 2.5
+  },
+  {
+   "id": "vegpizza",
+   "n": "Veg pizza, 1 large slice",
+   "k": 270,
+   "p": 11,
+   "c": 35,
+   "f": 9,
+   "s": 4,
+   "fi": 3
+  },
+  {
+   "id": "burger",
+   "n": "Burger with cheese",
+   "k": 300,
+   "p": 15,
+   "c": 33,
+   "f": 13,
+   "s": 6,
+   "fi": 1.5,
+   "nv": true
+  },
+  {
+   "id": "vegburger",
+   "n": "Veggie burger",
+   "k": 380,
+   "p": 14,
+   "c": 48,
+   "f": 15,
+   "s": 3.5,
+   "fi": 6
+  },
+  {
+   "id": "vegsub",
+   "n": "Veggie sub, 6 inch",
+   "k": 230,
+   "p": 9,
+   "c": 42,
+   "f": 3,
+   "s": 0.5,
+   "fi": 5
+  },
+  {
+   "id": "fries",
+   "n": "French fries, medium",
+   "k": 320,
+   "p": 4,
+   "c": 43,
+   "f": 15,
+   "s": 2,
+   "fi": 4
+  },
+  {
+   "id": "pasta",
+   "n": "Pasta in tomato sauce, 1 plate (300 g)",
+   "k": 400,
+   "p": 13,
+   "c": 70,
+   "f": 8,
+   "s": 1.5,
+   "fi": 5
+  },
+  {
+   "id": "alfredo",
+   "n": "Pasta in cream sauce, 1 plate (300 g)",
+   "k": 650,
+   "p": 18,
+   "c": 70,
+   "f": 32,
+   "s": 18,
+   "fi": 3
+  },
+  {
+   "id": "burrito",
+   "n": "Bean burrito / bowl",
+   "k": 600,
+   "p": 22,
+   "c": 85,
+   "f": 18,
+   "s": 7,
+   "fi": 14
+  },
+  {
+   "id": "noodles",
+   "n": "Veg noodles / hakka, 1 plate",
+   "k": 450,
+   "p": 10,
+   "c": 65,
+   "f": 16,
+   "s": 2.5,
+   "fi": 4
+  },
+  {
+   "id": "friedrice",
+   "n": "Veg fried rice, 1 plate",
+   "k": 400,
+   "p": 9,
+   "c": 60,
+   "f": 14,
+   "s": 2.5,
+   "fi": 3
+  },
+  {
+   "id": "cookie",
+   "n": "Cookies / biscuits, 2",
+   "k": 95,
+   "p": 1,
+   "c": 14,
+   "f": 4,
+   "s": 2,
+   "fi": 0.4
+  },
+  {
+   "id": "chips",
+   "n": "Chips, 30 g",
+   "k": 160,
+   "p": 2,
+   "c": 15,
+   "f": 10,
+   "s": 1.5,
+   "fi": 1.2
+  },
+  {
+   "id": "icecream",
+   "n": "Ice cream, 1 scoop",
+   "k": 140,
+   "p": 2.5,
+   "c": 16,
+   "f": 7.5,
+   "s": 4.5,
+   "fi": 0.5
+  },
+  {
+   "id": "chocolate",
+   "n": "Chocolate, 25 g",
+   "k": 135,
+   "p": 1.5,
+   "c": 15,
+   "f": 8,
+   "s": 4.8,
+   "fi": 1
+  },
+  {
+   "id": "soda",
+   "n": "Soda, 1 can",
+   "k": 140,
+   "p": 0,
+   "c": 39,
+   "f": 0,
+   "s": 0,
+   "fi": 0
+  },
+  {
+   "id": "juice",
+   "n": "Fruit juice, 1 glass (250 ml)",
+   "k": 115,
+   "p": 1,
+   "c": 27,
+   "f": 0.3,
+   "s": 0,
+   "fi": 0.5
+  },
+  {
+   "id": "beer",
+   "n": "Beer, 1 bottle",
+   "k": 150,
+   "p": 1.6,
+   "c": 13,
+   "f": 0,
+   "s": 0,
+   "fi": 0
+  },
+  {
+   "id": "wine",
+   "n": "Wine, 1 glass",
+   "k": 125,
+   "p": 0.1,
+   "c": 4,
+   "f": 0,
+   "s": 0,
+   "fi": 0
+  }
+ ]
 }

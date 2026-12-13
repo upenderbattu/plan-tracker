@@ -26,11 +26,23 @@ type Food struct {
 type Plan struct {
 	Foods map[string]Food `json:"foods"`
 	Meals []struct {
-		ID      string   `json:"id"`
-		Name    string   `json:"name"`
-		Base    []string `json:"base"`
-		Choices []string `json:"choices"`
+		ID      string     `json:"id"`
+		Name    string     `json:"name"`
+		Base    []string   `json:"base"`
+		Choices []string   `json:"choices"`
+		Options []struct { // breakfast options; the first is the plan's own (base)
+			ID    string   `json:"id"`
+			Name  string   `json:"name"`
+			Foods []string `json:"foods"`
+		} `json:"options"`
 	} `json:"meals"`
+	// Library: typical portions of everyday foods, for logging what was really
+	// eaten. Only the app uses it; the server just checks it is well formed.
+	Library []struct {
+		ID string  `json:"id"`
+		N  string  `json:"n"`
+		K  float64 `json:"k"`
+	} `json:"library"`
 	Supplements []struct {
 		ID    string `json:"id"`
 		Label string `json:"l"`
@@ -73,6 +85,27 @@ func loadPlan(staticDir string) (*Plan, error) {
 				return nil, fmt.Errorf("plan.json: meal %s uses unknown food %q", m.ID, id)
 			}
 		}
+	}
+	for _, m := range p.Meals {
+		seen := map[string]bool{}
+		for _, o := range m.Options {
+			if o.ID == "" || o.Name == "" || len(o.Foods) == 0 || seen[o.ID] {
+				return nil, fmt.Errorf("plan.json: meal %s has a bad or repeated option %q", m.ID, o.ID)
+			}
+			seen[o.ID] = true
+			for _, id := range o.Foods {
+				if _, ok := p.Foods[id]; !ok {
+					return nil, fmt.Errorf("plan.json: option %s of meal %s uses unknown food %q", o.ID, m.ID, id)
+				}
+			}
+		}
+	}
+	libSeen := map[string]bool{}
+	for _, l := range p.Library {
+		if l.ID == "" || l.N == "" || l.K < 0 || libSeen[l.ID] {
+			return nil, fmt.Errorf("plan.json: bad or repeated library food %q", l.ID)
+		}
+		libSeen[l.ID] = true
 	}
 	for id := range p.Foods {
 		if len(p.Shop.Uses[id]) == 0 {
@@ -139,7 +172,9 @@ type PlannedMeal struct {
 	Time    string     `json:"time"`
 	Foods   []FoodLine `json:"foods"`
 	Totals  Macros     `json:"totals"`
-	Changed bool       `json:"changed"` // true: not the standard plan for this day
+	Changed bool       `json:"changed"`          // true: not the standard plan for this day
+	Option  string     `json:"option,omitempty"` // breakfast option picked in the app, e.g. "Ragi malt"
+	By      string     `json:"by,omitempty"`     // who changed it: claude, or app (breakfast option, rebalance)
 	Note    string     `json:"note,omitempty"`
 }
 
@@ -159,6 +194,7 @@ type planChange struct {
 	Items []changeItem `json:"items,omitempty"`
 	Note  string       `json:"note,omitempty"`
 	By    string       `json:"by,omitempty"`
+	Opt   string       `json:"opt,omitempty"` // breakfast option id (plan.json meals[].options)
 }
 
 // changeItem uses the app's short macro names, as day log entries do.
@@ -198,7 +234,12 @@ func (p *Plan) dayPlan(date time.Time, changes map[string]json.RawMessage) DayPl
 		}
 		pm := PlannedMeal{Meal: m.ID, Name: m.Name, Time: t}
 		if len(ch.Items) > 0 {
-			pm.Changed, pm.Note = true, ch.Note
+			pm.Changed, pm.Note, pm.By = true, ch.Note, ch.By
+			for _, o := range m.Options {
+				if o.ID == ch.Opt {
+					pm.Option = o.Name
+				}
+			}
 			for _, it := range ch.Items {
 				pm.Foods = append(pm.Foods, FoodLine{FoodID: it.FoodID, Name: it.Name, Estimate: it.Est,
 					Macros: Macros{it.K, it.P, it.C, it.F, it.S, it.Fi}.rounded()})
