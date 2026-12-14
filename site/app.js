@@ -210,34 +210,50 @@ function planItems(d) {
   const it = [];
   it.push({id:'wake', t:w.wake, title:'Wake up', detail:'500 ml water, then 1 tsp haleem seeds in 300 ml warm water with half a lemon. Weigh yourself after the toilet, before water.', supps:['haleem'], water:800, weight:true});
   if (w.sham) it.push({id:'sham', t:w.sham, title:'Shambhavi', detail:'About 21 min on an empty stomach. Until initiation: 10 min sitting with attention on the breath.', info:true});
-  if (w.shake) it.push({id:'shake', t:w.shake, title:'Pre-workout shake', detail:'Whey isolate 20 g, collagen 10 g' + (w.rest ? '. Rest day: skip the banana.' : ', banana 100 g.'), meal:'pre'});
+  if (w.shake) it.push({id:'shake', t:w.shake, title:'Pre-workout shake', detail:w.rest ? 'Rest day: no banana.' : 'Shake the whey and collagen in water.', meal:'pre'});
   it.push({id:'train', t:w.trainAt, title:w.train, detail:w.trainNote || 'Class as programmed.', train:w.train});
   it.push({id:'oral', t:'8:30', title:'Brush and scrape tongue', detail:'At least 30 min after the lemon water.', info:true});
-  it.push({id:'bf', t:'9:00', title:'Breakfast + supplements', detail:'Overnight oats 50 g with chia, flax, hemp, cottage cheese, soy milk, blueberries, walnuts. Then D3 + K2, vitamin C, plant sterols 1 g.', meal:'bf', supps:['d3k2', 'vitc', 'ster1']});
+  it.push({id:'bf', t:'9:00', title:'Breakfast + supplements', detail:'Then D3 + K2, vitamin C, plant sterols 1 g.', meal:'bf', supps:['d3k2', 'vitc', 'ster1']});
   it.push({id:'psy1', t:'11:00', title:'Psyllium', detail:'5 g in 300 ml water, 2 h away from other supplements.', supps:['psy1']});
-  it.push({id:'lunch', t:'12:00', title:'Lunch: ' + r[1], detail:'Rice + quinoa ' + (w.rest ? '100 g (rest day)' : '150 g') + ', dal 100 g, vegetables 250 g, olive oil 1 tbsp. Then a 10-minute walk.', meal:'lunch', choice:r[0]});
+  it.push({id:'lunch', t:'12:00', title:'Lunch: ' + r[1], detail:'Then a 10-minute walk.', meal:'lunch', choice:r[0]});
   it.push({id:'psy2', t:'16:30', title:'Psyllium', detail:'5 g in 300 ml water.', supps:['psy2']});
-  it.push({id:'dinner', t:'17:00', title:'Dinner: ' + r[3], detail:'Sweet potato 120 g, vegetables 250 g, olive oil 2 tsp, avocado 50 g. Plant sterols 1 g with it.', meal:'dinner', choice:r[2], supps:['ster2']});
-  it.push({id:'night', t:'21:00', title:'Golden milk + night supplements', detail:'Soy milk 200 ml with turmeric, black pepper, cinnamon. ZMO, magnesium bisglycinate, ashwagandha.', meal:'night', supps:['zmo', 'mg', 'ash']});
+  it.push({id:'dinner', t:'17:00', title:'Dinner: ' + r[3], detail:'Plant sterols 1 g with it.', meal:'dinner', choice:r[2], supps:['ster2']});
+  it.push({id:'night', t:'21:00', title:'Golden milk + night supplements', detail:'Soy milk with turmeric, black pepper, cinnamon. Then ZMO, magnesium bisglycinate, ashwagandha.', meal:'night', supps:['zmo', 'mg', 'ash']});
   it.push({id:'pm', t:'21:15', title:'Floss, brush, scrape; skin routine', detail:'Retinoid on dry skin, then moisturizer. Minoxidil on the scalp.', info:true});
   it.push({id:'sleep', t:'21:30', title:'Lights out', detail:'Screens off at 8:45 pm.', info:true});
   if (!w.shake && changedMeal(d, 'pre')) it.push({id:'shake', t:w.trainAt, title:'Pre-workout', detail:'', meal:'pre'});
   for (const x of it) {
     const c = x.meal && changedMeal(d, x.meal);
+    if (x.meal && !c) {
+      const m = MEALS.find(q => q.id === x.meal);
+      x.ing = (x.choice ? [x.choice] : []).concat(mealFoods(m, d, null, true)).map(id => F[id].n);
+    }
     if (!c) continue;
     x.changed = c; x.choice = null;
     const o = c.opt && OPTS.find(q => q.id === c.opt);
     if (o) {
       x.opt = o.id;
       x.title = 'Breakfast: ' + o.name + (c.adj ? ' (adjusted)' : '');
-      x.detail = o.detail + (c.adj ? ' Adjusted: ' + c.adj + '.' : '') + ' Then D3 + K2, vitamin C, plant sterols 1 g.';
+      x.ing = c.items.map(i => i.name + (i.est ? ' (estimate)' : ''));
+      x.how = o.detail;
+      x.detail = (c.adj ? 'Adjusted: ' + c.adj + '. ' : '') + 'Then D3 + K2, vitamin C, plant sterols 1 g.';
       continue;
     }
     x.title = c.adj && !c.from ? x.title + ' (rebalanced)' : mealName(x.meal) + ' (changed)';
-    x.detail = c.items.map(i => i.name + (i.est ? ' (estimate)' : '')).join(', ') + '.' +
-      (c.adj ? ' Why: ' + c.adj + '.' : c.note ? ' ' + c.note + '.' : '') + (x.supps ? ' Supplements as usual.' : '');
+    x.ing = c.items.map(i => i.name + (i.est ? ' (estimate)' : ''));
+    x.how = null;
+    x.detail = ((c.adj ? 'Why: ' + c.adj + '.' : c.note ? c.note + '.' : '') + (x.supps ? ' Supplements as usual.' : '')).trim();
   }
   return it.sort((a, b) => mins(a.t) - mins(b.t));
+}
+
+// "Tofu, 200 g" -> name left, amount right, one ingredient per line.
+function ingList(a) {
+  if (!a || !a.length) return '';
+  return '<ul class="ing">' + a.map(s => {
+    const k = s.lastIndexOf(', '), amt = k > 0 && /\d/.test(s.slice(k + 2)) ? s.slice(k + 2) : '';
+    return `<li><span>${esc(amt ? s.slice(0, k) : s)}</span>${amt ? `<span class="mute">${esc(amt)}</span>` : ''}</li>`;
+  }).join('') + '</ul>';
 }
 
 const mealName = id => MEALS.find(x => x.id === id).name;
@@ -544,7 +560,7 @@ function viewPlan() {
     h += `<div class="pi${done ? ' done' : ''}${shown === 'missed' ? ' skip' : ''}${isNext ? ' next' : ''}${x.info ? ' info' : ''}">
       <div class="pt">${clock(x.t)}</div>
       <div class="grow"><div class="ptitle">${esc(x.title)}${x.changed && x.changed.by === 'claude' ? ' <span class="tag">by Claude</span>' : ''}${isNext ? ' <span class="tag">Next</span>' : ''}${shown ? ` <span class="tag ${shown}">${MARK_LABEL[shown]}</span>` : ''}${late ? ` <button class="tag late" data-act="mark" data-id="${x.id}">Missed?</button>` : ''}</div>
-      <div class="small mute">${esc(x.detail)}</div>`;
+      ${ingList(x.ing)}${x.detail ? `<div class="small mute">${esc(x.detail)}</div>` : ''}${x.how ? `<details class="how small"><summary>How to make it</summary>${esc(x.how)}</details>` : ''}`;
     if (mk && mk.n && ui.mark !== x.id) h += `<div class="mnote small">“${esc(mk.n)}”</div>`;
     if (x.weight) h += `<div class="row" style="margin-top:6px"><input id="f-weight" data-field="weight" inputmode="decimal" placeholder="Weight kg" value="${esc(day.weight)}" style="max-width:130px"></div>`;
     const sb = (act, id, label) => `<button class="x small" style="font-size:13px;padding:4px 0;margin-right:14px" data-act="${act}" data-id="${id}">${label}</button>`;
