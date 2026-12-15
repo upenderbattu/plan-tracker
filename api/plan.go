@@ -58,6 +58,8 @@ type Plan struct {
 		Rest      bool   `json:"rest"`
 	} `json:"week"`
 	Rotation [][]string `json:"rotation"` // [lunch food, lunch label, dinner food, dinner label]
+	// Periods change the plan for a date range (inclusive): wake-up time and food swaps.
+	Periods []Period `json:"periods"`
 	// Shop drives the app's shopping list; the server only checks it is complete.
 	Shop struct {
 		Items map[string]struct {
@@ -65,6 +67,24 @@ type Plan struct {
 		} `json:"items"`
 		Uses map[string][][2]any `json:"uses"` // food or supplement id -> [item, amount]
 	} `json:"shop"`
+}
+
+type Period struct {
+	From string            `json:"from"`
+	To   string            `json:"to"`
+	Name string            `json:"name"`
+	Wake string            `json:"wake"`
+	Swap map[string]string `json:"swap"` // plan food -> food eaten instead
+}
+
+// periodOn returns the period covering date, or nil. Dates are YYYY-MM-DD, so they compare as strings.
+func (p *Plan) periodOn(date string) *Period {
+	for i := range p.Periods {
+		if date >= p.Periods[i].From && date <= p.Periods[i].To {
+			return &p.Periods[i]
+		}
+	}
+	return nil
 }
 
 func loadPlan(staticDir string) (*Plan, error) {
@@ -118,6 +138,21 @@ func loadPlan(staticDir string) (*Plan, error) {
 			_, isNum := u[1].(float64)
 			if _, ok := p.Shop.Items[item]; !ok || !isNum {
 				return nil, fmt.Errorf("plan.json: shop.uses[%q] has a bad entry %v", id, u)
+			}
+		}
+	}
+	for _, q := range p.Periods {
+		from, err1 := time.Parse(dateLayout, q.From)
+		to, err2 := time.Parse(dateLayout, q.To)
+		if err1 != nil || err2 != nil || to.Before(from) || q.Name == "" {
+			return nil, fmt.Errorf("plan.json: bad period %q (%s to %s)", q.Name, q.From, q.To)
+		}
+		for a, b := range q.Swap {
+			if _, ok := p.Foods[a]; !ok {
+				return nil, fmt.Errorf("plan.json: period %q swaps unknown food %q", q.Name, a)
+			}
+			if _, ok := p.Foods[b]; !ok {
+				return nil, fmt.Errorf("plan.json: period %q swaps in unknown food %q", q.Name, b)
 			}
 		}
 	}
@@ -183,7 +218,9 @@ type DayPlan struct {
 	Weekday     string        `json:"weekday"`
 	Training    string        `json:"training"`
 	TrainingAt  string        `json:"training_at"`
-	RestDayCut  bool          `json:"rest_day_cut"` // no banana, 100 g rice on rest days
+	RestDayCut  bool          `json:"rest_day_cut"`     // no banana, 100 g rice on rest days
+	Period      string        `json:"period,omitempty"` // plan.json period in force, e.g. a no-rice stretch
+	WakeAt      string        `json:"wake_at,omitempty"`
 	Meals       []PlannedMeal `json:"meals"`
 	Planned     Macros        `json:"planned_totals"`
 	Supplements []string      `json:"supplements"` // read-only: never changed by the connector
@@ -219,6 +256,10 @@ func (p *Plan) dayPlan(date time.Time, changes map[string]json.RawMessage) DayPl
 	d := DayPlan{
 		Date: date.Format(dateLayout), Weekday: date.Weekday().String(),
 		Training: w.Train, TrainingAt: w.TrainAt, RestDayCut: w.Rest,
+	}
+	per := p.periodOn(d.Date)
+	if per != nil {
+		d.Period, d.WakeAt = per.Name, per.Wake
 	}
 	for _, m := range p.Meals {
 		var ch planChange
@@ -258,6 +299,13 @@ func (p *Plan) dayPlan(date time.Time, changes map[string]json.RawMessage) DayPl
 					out = append(out, id)
 				}
 				ids = out
+			}
+			if per != nil {
+				for i, id := range ids {
+					if to, ok := per.Swap[id]; ok {
+						ids[i] = to
+					}
+				}
 			}
 			switch m.ID {
 			case "lunch":

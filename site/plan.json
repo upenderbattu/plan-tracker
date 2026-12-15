@@ -306,6 +306,24 @@
    "f": 0.3,
    "s": 0.1,
    "fi": 3.6
+  },
+  "potato": {
+   "n": "Potato, boiled, 200 g",
+   "k": 174,
+   "p": 3.8,
+   "c": 40,
+   "f": 0.2,
+   "s": 0,
+   "fi": 3.6
+  },
+  "potato100": {
+   "n": "Potato, boiled, 150 g (rest day)",
+   "k": 131,
+   "p": 2.9,
+   "c": 30,
+   "f": 0.2,
+   "s": 0,
+   "fi": 2.7
   }
  },
  "meals": [
@@ -592,6 +610,19 @@
    "Wild salmon 100 g"
   ]
  ],
+ "_periods": "Date ranges (inclusive, YYYY-MM-DD) that change the plan for a while: wake moves the wake-up time, swap replaces plan foods (rest-day cut first, then the swap), in the app and for the connector.",
+ "periods": [
+  {
+   "from": "2026-12-14",
+   "to": "2026-12-24",
+   "name": "Hanuman sankalp",
+   "wake": "5:00",
+   "swap": {
+    "rice": "potato",
+    "rice100": "potato100"
+   }
+  }
+ ],
  "nonVeg": [
   "fish120",
   "fish100",
@@ -755,6 +786,12 @@
     "n": "Moong dal (split, yellow)",
     "u": "g",
     "g": "Grains and pantry"
+   },
+   "potato": {
+    "n": "Potatoes",
+    "u": "g",
+    "g": "Produce",
+    "each": 200
    }
   },
   "uses": {
@@ -973,6 +1010,18 @@
    "veg150": [
     [
      "veg",
+     150
+    ]
+   ],
+   "potato": [
+    [
+     "potato",
+     200
+    ]
+   ],
+   "potato100": [
+    [
+     "potato",
      150
     ]
    ]

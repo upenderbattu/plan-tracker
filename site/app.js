@@ -195,18 +195,27 @@ function bar(label, val, target, unit, opts = {}) {
 const mins = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 const clock = t => { let [h, m] = t.split(':').map(Number); const ap = h < 12 ? 'am' : 'pm'; h = h % 12 || 12; return h + ':' + pad(m) + ' ' + ap; };
 const isRestPlan = d => !!WEEK[parse(d).getDay()].rest;
+// plan.json periods: a date range that moves the wake-up time and swaps plan foods (e.g. no rice).
+const PERIODS = PLAN.periods || [];
+const periodOf = d => PERIODS.find(q => d >= q.from && d <= q.to);
+function weekOf(d) {
+  const w = WEEK[parse(d).getDay()], q = periodOf(d);
+  return q && q.wake ? {...w, wake:q.wake} : w;
+}
 
 // Foods for a meal. From the Plan tab on a rest day the plan's cut applies:
 // no banana in the shake and 100 g instead of 150 g of rice/quinoa at lunch.
 function mealFoods(m, d, choice, fromPlan) {
   let ids = m.base.slice();
   if (fromPlan && isRestPlan(d)) ids = ids.filter(id => id !== 'banana').map(id => id === 'rice' ? 'rice100' : id);
+  const q = periodOf(d);
+  if (q && q.swap) ids = ids.map(id => q.swap[id] || id);
   return choice ? ids.concat([choice]) : ids;
 }
 
 // The day's timeline. Each item lists what "done" means: a meal, supplements, water, training.
 function planItems(d) {
-  const w = WEEK[parse(d).getDay()], r = ROTATION[parse(d).getDay()];
+  const w = weekOf(d), r = ROTATION[parse(d).getDay()];
   const it = [];
   it.push({id:'wake', t:w.wake, title:'Wake up', detail:'500 ml water, then 1 tsp haleem seeds in 300 ml warm water with half a lemon. Weigh yourself after the toilet, before water.', supps:['haleem'], water:800, weight:true});
   if (w.sham) it.push({id:'sham', t:w.sham, title:'Shambhavi', detail:'About 21 min on an empty stomach. Until initiation: 10 min sitting with attention on the breath.', info:true});
@@ -396,7 +405,7 @@ function rebalance(d) {
   let t = tot(), over = t.k - goal.k;
   if (over > RB.kcalOver) {
     const fatsFirst = (t.f - goal.f) * 9 > (t.c - goal.c) * 4;
-    const carbs = [['rice', .5, 'half the rice + quinoa'], ['rice100', .5, 'half the rice + quinoa'], ['sweetpot', .5, 'half the sweet potato'], ['bread2', .5, 'one slice of toast, not two'], ['rice', 1, 'no rice + quinoa'], ['rice100', 1, 'no rice + quinoa'], ['sweetpot', 1, 'no sweet potato']];
+    const carbs = [['rice', .5, 'half the rice + quinoa'], ['rice100', .5, 'half the rice + quinoa'], ['sweetpot', .5, 'half the sweet potato'], ['bread2', .5, 'one slice of toast, not two'], ['potato', .5, 'half the potato'], ['potato100', .5, 'half the potato'], ['rice', 1, 'no rice + quinoa'], ['rice100', 1, 'no rice + quinoa'], ['potato', 1, 'no potato'], ['potato100', 1, 'no potato'], ['sweetpot', 1, 'no sweet potato']];
     const fats = [['oil14', .5, 'half the oil'], ['oil10', .5, 'half the oil'], ['walnut', 1, 'skip the walnuts'], ['avocado', 1, 'skip the avocado']];
     const cuts = fatsFirst ? fats.concat(carbs) : carbs.concat(fats);
     for (const [id, frac, why] of cuts) {
@@ -417,7 +426,8 @@ function rebalance(d) {
     if (over > RB.kcalOver) notes.push(rest.length ? `Even so, about ${fmt(over)} kcal over: no extras for the rest of the day.` : `About ${fmt(over)} kcal over, with nothing left in the plan to trim. Tomorrow as planned; no need to make up for it.`);
   } else if (-over > RB.kcalUnder) {
     const r = first(['lunch', 'dinner']);
-    if (r) { put(r, 'rice100', 'add rice + quinoa 100 g (+125 kcal)'); over += F.rice100.k; }
+    const q = periodOf(d), add = (q && q.swap && q.swap.rice100) || 'rice100';
+    if (r) { put(r, add, `add ${add === 'rice100' ? 'rice + quinoa 100 g' : F[add].n.replace(/ \(rest day\)$/, '').toLowerCase()} (+${fmt(F[add].k)} kcal)`); over += F[add].k; }
     const r2 = first(['bf', 'lunch', 'dinner']);
     if (-over > RB.kcalUnder && r2) put(r2, 'banana', 'add a banana (+90 kcal)');
   }
@@ -535,7 +545,7 @@ function logPicked() {
 const mealNow = () => { const h = new Date().getHours(); return h < 11 ? 'Breakfast' : h < 15 ? 'Lunch' : h < 17 ? 'Snack' : 'Dinner'; };
 
 function viewPlan() {
-  const d = ui.date, day = getDay(d), w = WEEK[parse(d).getDay()];
+  const d = ui.date, day = getDay(d), w = weekOf(d), per = periodOf(d);
   const isToday = d === today();
   const items = planItems(d);
   const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
@@ -548,7 +558,9 @@ function viewPlan() {
   const label = (isToday ? 'Today, ' : '') + parse(d).toLocaleDateString('en-US', {weekday:'long', month:'short', day:'numeric'});
   let h = `<div class="row between" style="margin-bottom:10px"><button data-act="day" data-n="-1" aria-label="Previous day">‹</button><strong>${esc(label)}</strong><button data-act="day" data-n="1" aria-label="Next day">›</button></div>`;
   h += `<div class="card"><div class="row between"><div><div class="mute small">${esc(w.train)}${w.rest ? ' · rest-day calories' : ''}</div><strong>${doneN} of ${trackable.length} done${missedN ? `, ${missedN} missed` : ''}</strong></div><div style="text-align:right"><strong>${fmt(t.k)} / ${fmt(kt)} kcal</strong><div class="mute small">${fmt(t.p)} / ${fmt(S.settings.p)} g protein</div></div></div>`;
-  h += `<div class="bar" style="margin-top:10px"><i style="width:${Math.round(doneN / trackable.length * 100)}%"></i></div></div>`;
+  h += `<div class="bar" style="margin-top:10px"><i style="width:${Math.round(doneN / trackable.length * 100)}%"></i></div>`;
+  if (per) h += `<div class="small mute" style="margin-top:8px">${esc(per.name)}: day ${Math.round((parse(d) - parse(per.from)) / 864e5) + 1} of ${Math.round((parse(per.to) - parse(per.from)) / 864e5) + 1}${per.wake ? ' · wake ' + esc(clock(per.wake)) : ''}${per.swap && per.swap.rice ? ' · no rice' : ''}</div>`;
+  h += `</div>`;
   if (d >= today()) h += viewRebalance(d);
   h += askClaude(d);
   h += `<div class="chips" style="margin:-4px 0 12px"><button class="chip" data-act="tab" data-id="shop">Shopping list (7 days)</button></div>`;
