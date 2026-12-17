@@ -254,7 +254,7 @@ func TestTraineeDoneAndTeam(t *testing.T) {
 	e.login()
 	e.setFlag("on")
 	// App "today" is 2026-12-03 in New York (see setup).
-	for _, d := range []string{"2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"} {
+	for _, d := range []string{"2025-11-01", "2026-10-01", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"} {
 		e.do("PUT", "/api/workouts/"+d, `{"title":"WOD `+d+`","body":"b"}`, nil)
 	}
 	ravi, _ := e.accept(e.invite("Ravi"), "ravi", "long enough pw")
@@ -271,8 +271,13 @@ func TestTraineeDoneAndTeam(t *testing.T) {
 	if len(v.Team) != 2 || v.Team[0].Name != "Priya" || v.Team[1].Name != "Ravi" || !v.Team[1].Me {
 		t.Fatalf("team = %+v", v.Team)
 	}
-	if len(v.History) != 2 || v.History[0].Date != "2026-12-02" {
-		t.Fatalf("history = %+v (today and later must not be in it)", v.History)
+	// Past workouts of the last year, newest first, with the workout itself; only
+	// the last two weeks can still be marked. Today and later are not in it.
+	if len(v.History) != 3 || v.History[0].Date != "2026-12-02" || v.History[2].Date != "2026-10-01" {
+		t.Fatalf("history = %+v", v.History)
+	}
+	if v.History[0].Body != "b" || !v.History[0].Editable || v.History[2].Editable {
+		t.Fatalf("history details = %+v", v.History)
 	}
 
 	if code := ravi.do("PUT", "/api/t/done/2026-12-03", `{"done":true,"note":" knee hurt, 3 sets "}`, nil); code != 200 {

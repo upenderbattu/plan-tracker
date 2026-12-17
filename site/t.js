@@ -10,6 +10,7 @@
   let state = null;   // last /api/t/today answer
   let meas = null;    // own measurements, newest first (null = feature off)
   let measEdit = '';  // date being edited in the measurements form
+  let pastAll = false; // show every past workout, not just the latest 14
   const FIELDS = [['weightKg', 'Weight', 'kg'], ['chestCm', 'Chest', 'cm'], ['waistCm', 'Waist', 'cm'], ['hipsCm', 'Hips', 'cm'], ['armCm', 'Arm', 'cm'], ['thighCm', 'Thigh', 'cm']];
   const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const num = v => v == null ? '' : String(v);
@@ -99,9 +100,11 @@
     if (meas) h += viewMeasurements();
 
     if (s.history.length) {
-      h += `<div class="card"><h2>Your last two weeks</h2>` + s.history.map(d =>
-        `<div class="row"><div><div class="small mute">${esc(nice(d.date, {weekday:'short', month:'short', day:'numeric'}))}</div><div>${esc(d.title)}</div>${d.note ? `<div class="note">“${esc(d.note)}”</div>` : ''}</div>
-         <button class="${d.done ? 'done' : ''}" data-act="past" data-date="${esc(d.date)}" aria-pressed="${d.done}" aria-label="${d.done ? 'Undo done for ' : 'Mark done for '}${esc(d.date)}">${d.done ? '✓' : 'Done?'}</button></div>`).join('') + `</div>`;
+      const shown = pastAll ? s.history : s.history.slice(0, 14);
+      h += `<div class="card"><h2>Past workouts</h2>` + shown.map(d =>
+        `<div class="row past"><div class="grow"><div class="small mute">${esc(nice(d.date, {weekday:'short', month:'short', day:'numeric', year: d.date.slice(0, 4) === s.date.slice(0, 4) ? undefined : 'numeric'}))}</div><div>${esc(d.title)}</div>${d.note ? `<div class="note">“${esc(d.note)}”</div>` : ''}${d.body ? `<details><summary>Show workout</summary><div class="body small">${esc(d.body)}</div></details>` : ''}</div>
+         ${d.editable ? `<button class="${d.done ? 'done' : ''}" data-act="past" data-date="${esc(d.date)}" aria-pressed="${d.done}" aria-label="${d.done ? 'Undo done for ' : 'Mark done for '}${esc(d.date)}">${d.done ? '✓' : 'Done?'}</button>` : `<span class="${d.done ? 'tick' : 'mute'}" aria-label="${d.done ? 'Done' : 'Not marked'}">${d.done ? '✓' : '–'}</span>`}</div>`).join('') +
+        (s.history.length > shown.length ? `<button class="full" data-act="pastall">Show older workouts (${s.history.length - shown.length})</button>` : '') + `</div>`;
     }
     h += `<p class="mute small">Add this page to your home screen to check it quickly.</p>`;
     app.innerHTML = h;
@@ -184,6 +187,7 @@
       if (!r.ok) return showMsg('mm', errOf(r, 'Could not delete.'), true);
       meas = r.data.measurements; measEdit = ''; render(); return showMsg('mm', 'Deleted.');
     }
+    if (act === 'pastall') { pastAll = true; render(); return; }
     if (act === 'past') {
       const d = state.history.find(x => x.date === b.dataset.date);
       if (d) return save(d.date, !d.done, d.note);

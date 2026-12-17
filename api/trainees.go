@@ -31,7 +31,8 @@ const (
 	traineeTTL     = 60 * 24 * time.Hour
 	inviteTTL      = 7 * 24 * time.Hour
 	flagTrainees   = "trainee_accounts"
-	historyDays    = 14
+	historyDays    = 14  // how far back a trainee can still mark a workout done
+	pastDays       = 366 // how far back the trainee page lists past workouts
 	maxNote        = 500
 	minPasswordLen = 10
 )
@@ -696,19 +697,22 @@ type teamMember struct {
 }
 
 type historyDay struct {
-	Date  string `json:"date"`
-	Title string `json:"title"`
-	Done  bool   `json:"done"`
-	Note  string `json:"note"`
+	Date     string `json:"date"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
+	Done     bool   `json:"done"`
+	Note     string `json:"note"`
+	Editable bool   `json:"editable"` // still inside the window for marking done
 }
 
 // traineeToday is everything the trainee page shows: today's workout only
-// (no preview of later days), the team's done marks, and the trainee's own
-// last two weeks.
+// (no preview of later days), the team's done marks, and every past workout of
+// the last year with the trainee's own marks (markable for the last two weeks).
 func (a *App) traineeToday(w http.ResponseWriter, r *http.Request, me *traineeSession, st string) {
 	ctx := r.Context()
 	today := a.today().Format(dateLayout)
-	from := a.today().AddDate(0, 0, -(historyDays - 1)).Format(dateLayout)
+	from := a.today().AddDate(0, 0, -(pastDays - 1)).Format(dateLayout)
+	editFrom := a.today().AddDate(0, 0, -(historyDays - 1)).Format(dateLayout)
 	wo, err := a.store.GetWorkout(ctx, today)
 	if err != nil {
 		a.serverError(w, r, err)
@@ -752,7 +756,7 @@ func (a *App) traineeToday(w http.ResponseWriter, r *http.Request, me *traineeSe
 			continue
 		}
 		m := mine[wd.Date]
-		history = append(history, historyDay{Date: wd.Date, Title: wd.Title, Done: m.Done, Note: m.Note})
+		history = append(history, historyDay{Date: wd.Date, Title: wd.Title, Body: wd.Body, Done: m.Done, Note: m.Note, Editable: wd.Date >= editFrom})
 	}
 	my := mine[today]
 	measOn, err := a.measurementsOn(ctx, me)
