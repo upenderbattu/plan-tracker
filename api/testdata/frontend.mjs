@@ -48,16 +48,19 @@ check(cached, 'sw.js: FILES list not found');
 for (const m of (cached ? cached[1] : '').matchAll(/'([^']+)'/g)) if (m[1] !== './') check(fs.existsSync(path.join(site, m[1])), `sw.js caches ${m[1]}, which does not exist`);
 
 // 2. The app starts and draws every tab.
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const T0 = ymd(new Date()), T1 = ymd(new Date(Date.now() - 2 * 864e5));
 const flags = {trainee_accounts:'on', measurements:'on'};
 const app = browser('/', (method, url) => {
   const p = url.split('?')[0];
   if (p === 'plan.json') return answer(200, JSON.parse(read('plan.json')));
   if (p === '/api/me') return answer(200, {ok:true});
-  if (p === '/api/workouts') return answer(200, {workouts:[]});
+  if (p === '/api/workouts') return answer(200, {workouts:[{date:T0, title:'Leg day', body:'Squats'}, {date:T1, title:'Engine day', body:'Row'}, {date:'2020-01-01', title:'Before joining', body:'x'}]});
   if (p === '/api/share') return answer(200, {path:'/w/x'});
   if (p === '/api/flags') return answer(200, flags);
-  if (p === '/api/trainees') return answer(200, {trainees:[{id:1, name:'Test Person', username:'test', pilot:true, disabled:false}]});
-  if (p === '/api/done') return answer(200, {done:[]});
+  if (p === '/api/trainees') return answer(200, {trainees:[{id:1, name:'Test Person', username:'test', pilot:true, disabled:false, createdAt:T1 + 'T12:00:00Z'}]});
+  if (p === '/api/done') return answer(200, {done:[{date:T1, traineeId:1, name:'Test Person', done:true, note:'felt good'}]});
+  if (p === '/api/trainees/1/measurements') return answer(200, {measurements:[{date:T0, weightKg:79}, {date:T1, weightKg:80}]});
   return answer(503, {error:'not in this test'});
 });
 run(app, 'app.js');
@@ -75,6 +78,18 @@ else {
     try { app.click({act:'tab', id:tab}); await settle(); draw(tab + ' tab'); } catch (e) { problems.push(`${tab} tab: ${e.stack}`); }
   }
   check(app.el('app').innerHTML.length && T.ui.tab === 'shop', 'tabs do not switch');
+
+  // Coach sub-tabs: each shows its own things only; a person opens with
+  // their workouts and measurements.
+  app.click({act:'tab', id:'coach'}); await settle();
+  const html = () => app.el('app').innerHTML;
+  const shows = (what, yes, no) => { draw(what); for (const x of yes) check(html().includes(x), `${what}: "${x}" missing`); for (const x of no) check(!html().includes(x), `${what}: shows "${x}"`); };
+  shows('coach workouts', ['Next 14 days', 'Leg day'], ['Shared link', 'Add a person']);
+  app.click({act:'wsub', id:'admin'}); await settle(); shows('coach admin', ['Shared link', 'Log out'], ['Next 14 days', 'Add a person']);
+  app.click({act:'wsub', id:'people'}); await settle(); shows('coach people', ['Test Person', '1 of 2 done', 'Add a person'], ['Next 14 days', 'Shared link']);
+  app.click({act:'wmopen', id:'1'}); await settle(); shows('coach person', ['1 of 2', 'felt good', 'class="pt-chart"', '79 kg', 'Reset password'], ['Next 14 days', 'Add a person']);
+  app.click({act:'wmadd'}); await settle(); shows('coach add measurement', ['cm-weightKg'], ['class="pt-chart"']);
+  app.click({act:'wmclose'}); await settle(); shows('coach back to people', ['Add a person'], []);
 
   // Your own measurements: a graph per measurement with two dates, none with one.
   const days = T.S().days, graphs = html => (html.match(/class="pt-chart"/g) || []).length;

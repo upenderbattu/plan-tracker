@@ -943,10 +943,11 @@ function viewWeek() {
 
 /* ---------- Coach tab: workouts for trainees (needs the API server) ---------- */
 const coach = {status:'unknown', workouts:{}, share:null, editing:null, msg:'', flag:'off', trainees:[], done:[], invite:null,
-  week:null, draft:{}, saving:false, mflag:'off', meas:null};   // meas: {id, name, list, edit} while a trainee's measurements are open   // week: Monday (YYYY-MM-DD) of the week being planned; draft: typed text by input id
+  week:null, draft:{}, saving:false, mflag:'off',   // week: Monday (YYYY-MM-DD) of the week being planned; draft: typed text by input id
+  sub:'work', meas:null, inCard:false, seq:0};   // sub: work | people | admin; meas: the person open on People {id, name, list, edit, form}; inCard: show msg in the measurements card
 const COACH_ACTS = new Set(['wretry', 'wlogin', 'wlogout', 'wedit', 'wcancel', 'wcopy', 'wsave', 'wdel', 'wsharecopy', 'wsharerotate',
   'wflag', 'wtadd', 'wtinvite', 'wtpilot', 'wtdisable', 'wtcopy', 'wtclose', 'wkopen', 'wkweek', 'wksave', 'wkclose',
-  'wmflag', 'wmopen', 'wmclose', 'wmsave', 'wmedit', 'wmdel', 'wtexport', 'wtdelete']);
+  'wsub', 'wmflag', 'wmopen', 'wmclose', 'wmadd', 'wmcancel', 'wmsave', 'wmedit', 'wmdel', 'wtexport', 'wtdelete']);
 
 async function api(method, path, body) {
   const opt = {method, headers:{}, credentials:'same-origin'};
@@ -959,17 +960,21 @@ async function api(method, path, body) {
 
 // Monday of the week a date falls in (weeks run Monday to Sunday).
 const mondayOf = d => addDays(d, -((parse(d).getDay() + 6) % 7));
-// From a week before today to the end of next week, so the week editor has both weeks.
-const coachRange = () => [addDays(today(), -7), addDays(mondayOf(today()), 13)];
+// From four weeks back (each person's progress) to the end of next week (the week editor).
+const coachRange = () => [addDays(today(), -27), addDays(mondayOf(today()), 13)];
 
-async function coachLoad() {
+// quiet: refresh what is on screen. If it fails, or you did something meanwhile
+// (a save must not be undone by an older answer), what is there stays.
+async function coachLoad(quiet) {
+  const seq = coach.seq;
   try {
     const me = await api('GET', '/api/me');
     if (me.status === 401) { coach.status = 'login'; return render(); }
-    if (!me.ok || !me.data) { coach.status = 'offline'; return render(); }
+    if (!me.ok || !me.data) { if (quiet) return; coach.status = 'offline'; return render(); }
     const [from, to] = coachRange();
     const [list, share, flags, trainees, done] = await Promise.all([api('GET', `/api/workouts?from=${from}&to=${to}`), api('GET', '/api/share'),
       api('GET', '/api/flags'), api('GET', '/api/trainees'), api('GET', `/api/done?from=${from}&to=${today()}`)]);
+    if (quiet && (coach.seq !== seq || ![list, share, flags, trainees, done].every(r => r.ok))) return;
     coach.workouts = {};
     for (const w of (list.data && list.data.workouts) || []) coach.workouts[w.date] = w;
     coach.share = share.data && share.data.path;
@@ -978,7 +983,7 @@ async function coachLoad() {
     coach.trainees = (trainees.data && trainees.data.trainees) || [];
     coach.done = (done.data && done.data.done) || [];
     coach.status = 'in';
-  } catch (e) { coach.status = 'offline'; }
+  } catch (e) { if (quiet) return; coach.status = 'offline'; }
   render();
 }
 
@@ -988,88 +993,129 @@ function viewCoach() {
   const msg = coach.msg ? `<div class="note" style="margin-bottom:12px">${esc(coach.msg)}</div>` : '';
   if (coach.status === 'login') return `<h1>Coach</h1>${msg}<div class="card"><h2>Log in</h2><label for="w-pass">Coach password</label><input id="w-pass" type="password" autocomplete="current-password"><button class="primary" style="margin-top:10px;width:100%" data-act="wlogin">Log in</button></div>`;
 
-  const link = coach.share ? location.origin + coach.share : '';
-  let h = `<h1>Coach</h1>${msg}<div class="card"><h2>Trainee link</h2><div class="small mute" style="margin-bottom:8px">Anyone with this link sees today's and tomorrow's workout, nothing else.</div>
-    <input readonly value="${esc(link)}" id="w-link"><div class="row" style="margin-top:8px"><button class="primary grow" data-act="wsharecopy">Copy link</button><button class="grow" data-act="wsharerotate">Reset link</button></div></div>`;
-  h += viewTrainees();
-  if (coach.week) return h + viewWeekPlanner() + `<button data-act="wlogout" style="width:100%;margin-bottom:12px">Log out</button>`;
-  h += `<div class="card"><div class="row between"><h2 style="margin:0">Next 14 days</h2><button class="primary" data-act="wkopen">Plan a week</button></div>`;
+  const top = coach.inCard ? '' : msg;
+  if (coach.sub === 'people' && coach.meas) return viewPerson(top);
+  let h = `<h1>Coach</h1><div class="grid3" style="margin-bottom:12px">` + [['work', 'Workouts'], ['people', 'People'], ['admin', 'Admin']].map(([k, label]) =>
+    `<button data-act="wsub" data-id="${k}"${coach.sub === k ? ' class="primary"' : ''} aria-pressed="${coach.sub === k}">${label}</button>`).join('') + `</div>${top}`;
+  return h + (coach.sub === 'people' ? viewPeople() : coach.sub === 'admin' ? viewAdmin() : viewWorkouts());
+}
+
+// Workouts: the next 14 days or the week planner, and who finished what.
+function viewWorkouts() {
+  if (coach.week) return viewWeekPlanner();
+  let h = `<div class="card"><div class="row between"><h2 style="margin:0">Next 14 days</h2><button class="primary" data-act="wkopen">Plan a week</button></div>`;
   for (let i = 0; i < 14; i++) {
     const d = addDays(today(), i), w = coach.workouts[d];
     const label = (i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : parse(d).toLocaleDateString('en-US', {weekday:'short'})) + ' · ' + parse(d).toLocaleDateString('en-US', {month:'short', day:'numeric'});
     if (coach.editing === d) {
       const prev = coach.workouts[addDays(d, -7)];
       h += `<div class="entry" style="display:block"><div class="meal" style="margin-top:4px">${esc(label)}</div>
-        <label for="wo-title">Title</label><input id="wo-title" maxlength="120" value="${esc(w ? w.title : '')}" placeholder="e.g. Engine day">
-        <label for="wo-body" style="margin-top:8px">Workout</label><textarea id="wo-body" maxlength="5000" style="min-height:160px" placeholder="Warm-up&#10;Strength&#10;WOD&#10;Cool-down">${esc(w ? w.body : '')}</textarea>
+        <label for="wo-title">Title</label><input id="wo-title" maxlength="120" value="${esc(wkVal('wo-title', w ? w.title : ''))}" placeholder="e.g. Engine day">
+        <label for="wo-body" style="margin-top:8px">Workout</label><textarea id="wo-body" maxlength="5000" style="min-height:160px" placeholder="Warm-up&#10;Strength&#10;WOD&#10;Cool-down">${esc(wkVal('wo-body', w ? w.body : ''))}</textarea>
         <div class="row" style="margin-top:8px"><button class="primary grow" data-act="wsave" data-id="${d}">Save</button><button class="grow" data-act="wcancel">Cancel</button></div>
         <div class="row" style="margin-top:8px">${prev ? `<button class="grow" data-act="wcopy" data-id="${d}">Copy from ${esc(parse(addDays(d, -7)).toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'}))}</button>` : ''}${w ? `<button class="grow" style="color:var(--bad)" data-act="wdel" data-id="${d}">Delete</button>` : ''}</div></div>`;
     } else {
       h += `<div class="entry"><span class="n"><span class="small mute">${esc(label)}</span><br>${w ? esc(w.title) : '<span class="mute">Nothing posted</span>'}</span><button data-act="wedit" data-id="${d}">${w ? 'Edit' : 'Add'}</button></div>`;
     }
   }
-  h += `</div>` + viewDoneWeek() + `<button data-act="wlogout" style="width:100%;margin-bottom:12px">Log out</button>`;
-  return h;
+  return h + `</div>` + viewDoneWeek();
 }
 
 const FLAG_LABEL = {off:'Off', pilot:'Pilot', on:'Everyone'};
 const FLAG_HELP = {
-  off:'Nobody can use trainee accounts. The shared link above works as before.',
+  off:'Nobody can use trainee accounts. The shared link below works as before.',
   pilot:'Only trainees ticked "Pilot" can log in, and they only see each other.',
   on:'Every trainee with an account can log in and sees the whole team.',
 };
 
-// Trainee accounts (feature flag "trainee_accounts"): rollout switch, invites, list.
-function viewTrainees() {
-  let h = `<div class="card"><h2>Trainee accounts</h2>
-    <div class="small mute" style="margin-bottom:6px">Rollout</div>
-    <div class="chips" style="margin-bottom:6px">` + ['off', 'pilot', 'on'].map(st =>
-      `<button class="chip${coach.flag === st ? ' primary' : ''}" data-act="wflag" data-id="${st}" aria-pressed="${coach.flag === st}">${FLAG_LABEL[st]}</button>`).join('') +
-    `</div><div class="small mute" style="margin-bottom:10px">${esc(FLAG_HELP[coach.flag])} Trainees log in at <strong>${esc(location.origin)}/t</strong>.</div>
-    <div class="small mute" style="margin-bottom:6px">Measurements rollout</div><div class="chips" style="margin-bottom:6px">` + ['off', 'pilot', 'on'].map(st =>
-      `<button class="chip${coach.mflag === st ? ' primary' : ''}" data-act="wmflag" data-id="${st}" aria-pressed="${coach.mflag === st}">${FLAG_LABEL[st]}</button>`).join('') +
-    `</div><div class="small mute" style="margin-bottom:10px">Weight and body measurements on the trainee page; each person sees only their own. You can always see and edit everyone's below.</div>`;
-  if (coach.invite) {
-    h += `<div class="note" style="margin-bottom:10px"><strong>Link for ${esc(coach.invite.name)}</strong>
-      <div class="small" style="margin:4px 0 6px">Send it to them yourself. It works once, for 7 days.</div>
-      <input readonly id="t-link" value="${esc(location.origin + coach.invite.path)}">
-      <div class="row" style="margin-top:6px"><button class="primary grow" data-act="wtcopy">Copy link</button><button class="grow" data-act="wtclose">Done</button></div></div>`;
+// Admin: who can log in, the shared link, log out.
+function viewAdmin() {
+  const link = coach.share ? location.origin + coach.share : '';
+  const chips = (act, cur) => `<div class="chips" style="margin:0 0 8px">` + ['off', 'pilot', 'on'].map(st =>
+    `<button class="chip${cur === st ? ' primary' : ''}" data-act="${act}" data-id="${st}" aria-pressed="${cur === st}">${FLAG_LABEL[st]}</button>`).join('') + `</div>`;
+  return `<div class="card"><h2>Trainee accounts</h2>${chips('wflag', coach.flag)}<div class="small mute">${esc(FLAG_HELP[coach.flag])} Trainees log in at <strong>${esc(location.origin)}/t</strong>.</div></div>
+    <div class="card"><h2>Measurements for trainees</h2>${chips('wmflag', coach.mflag)}<div class="small mute">Who can log weight and body measurements on the trainee page. Each person sees only their own; you can always see and edit everyone's under People.</div></div>
+    <div class="card"><h2>Shared link (no login)</h2><div class="small mute" style="margin-bottom:8px">Anyone with this link sees today's and tomorrow's workout, nothing else.</div>
+    <input readonly value="${esc(link)}" id="w-link" aria-label="Shared link"><div class="row" style="margin-top:8px"><button class="primary grow" data-act="wsharecopy">Copy link</button><button class="grow" data-act="wsharerotate">Reset link</button></div></div>
+    <button data-act="wlogout" style="width:100%;margin-bottom:12px">Log out</button>`;
+}
+
+const personStatus = t => t.disabled ? 'Disabled' : t.username ? `@${t.username}` : t.invitePending ? 'Invite not used yet' : 'Invite expired';
+function viewInvite() {
+  return !coach.invite ? '' : `<div class="note" style="margin-bottom:12px"><strong>Link for ${esc(coach.invite.name)}</strong>
+    <div class="small" style="margin:4px 0 6px">Send it to them yourself. It works once, for 7 days.</div>
+    <input readonly id="t-link" aria-label="Invite link" value="${esc(location.origin + coach.invite.path)}">
+    <div class="row" style="margin-top:6px"><button class="primary grow" data-act="wtcopy">Copy link</button><button class="grow" data-act="wtclose">Done</button></div></div>`;
+}
+
+// The workouts posted in the last n days with this person's mark, newest first.
+// Days before they were added don't count against them.
+function personDays(t, n) {
+  const joined = t.createdAt ? ymd(new Date(t.createdAt)) : '', out = [];
+  for (let i = 0; i < n; i++) {
+    const d = addDays(today(), -i), w = coach.workouts[d], m = coach.done.find(x => x.date === d && String(x.traineeId) === String(t.id));
+    if (w && (d >= joined || m)) out.push({d, title:w.title, done:!!(m && m.done), note:(m && m.note) || ''});
   }
-  h += `<div class="row" style="margin-bottom:6px"><input id="t-name" maxlength="40" placeholder="Name, e.g. Ravi" class="grow"><button class="primary" data-act="wtadd">Add</button></div>`;
-  if (!coach.trainees.length) h += `<div class="small mute">No trainees yet.</div>`;
+  return out;
+}
+const doneOf = list => `${list.filter(x => x.done).length} of ${list.length}`;
+
+// People: everyone with their week; tap one for their progress and measurements.
+function viewPeople() {
+  let h = viewInvite() + `<div class="card"><h2>People</h2>`;
+  if (!coach.trainees.length) h += `<div class="small mute">Nobody yet. Add the first person below.</div>`;
   for (const t of coach.trainees) {
-    const status = t.disabled ? 'Disabled' : t.username ? `@${t.username}` : t.invitePending ? 'Invite not used yet' : 'Invite expired';
-    h += `<div class="entry" style="display:block"><div class="row between"><span class="n">${esc(t.name)}<br><span class="small mute">${esc(status)}</span></span>
-      <button class="chip${t.pilot ? ' primary' : ''}" data-act="wtpilot" data-id="${t.id}" aria-pressed="${t.pilot}">Pilot${t.pilot ? ' ✓' : ''}</button></div>
-      <div class="row" style="margin-top:6px">${t.disabled ? '' : `<button class="grow small" data-act="wtinvite" data-id="${t.id}">${t.username ? 'Reset password' : 'New invite link'}</button>`}
-      <button class="grow small" data-act="wmopen" data-id="${t.id}">Measurements</button>
-      <button class="grow small" data-act="wtdisable" data-id="${t.id}"${t.disabled ? '' : ' style="color:var(--bad)"'}>${t.disabled ? 'Enable' : 'Disable'}</button></div>
-      <div class="row" style="margin-top:6px"><button class="grow small" data-act="wtexport" data-id="${t.id}">Export data</button>
-      ${t.disabled ? `<button class="grow small" style="color:var(--bad)" data-act="wtdelete" data-id="${t.id}">Delete for good</button>` : ''}</div></div>`;
+    const wk = personDays(t, 7);
+    h += `<button class="fprow" data-act="wmopen" data-id="${t.id}"><span class="grow">${esc(t.name)}<br><span class="small mute">${esc(personStatus(t))}</span></span>
+      <span class="small mute" style="text-align:right">${wk.length ? `${doneOf(wk)} done<br>last 7 days` : ''}</span><span class="mute" aria-hidden="true">›</span></button>`;
   }
-  return h + `</div>` + (coach.meas ? viewCoachMeasurements() : '');
+  return h + `</div><div class="card"><h2>Add a person</h2><div class="row"><input id="t-name" maxlength="40" value="${esc(wkVal('t-name', ''))}" placeholder="Name, e.g. Ravi" aria-label="Name" class="grow"><button class="primary" data-act="wtadd">Add</button></div>
+    <div class="small mute" style="margin-top:6px">You get a link to send them, so they can choose a username and password.</div></div>`;
+}
+
+// One person: workouts done, measurements, account.
+function viewPerson(top) {
+  const t = coach.trainees.find(x => String(x.id) === String(coach.meas.id));
+  if (!t) { coach.meas = null; return viewCoach(); }
+  const month = personDays(t, 28), week = personDays(t, 7);
+  let h = `<button class="chip" data-act="wmclose">‹ People</button><h1 style="margin-top:12px">${esc(t.name)} <span class="small mute" style="font-weight:400">${esc(personStatus(t))}</span></h1>${top}${viewInvite()}`;
+  h += `<div class="card"><h2>Workouts</h2>`;
+  if (!month.length) h += `<div class="small mute">No workouts posted since they joined.</div>`;
+  else {
+    h += `<div class="grid2"><div><div class="mute small">Done, last 7 days</div><strong>${week.length ? doneOf(week) : '–'}</strong></div><div><div class="mute small">Done, last 4 weeks</div><strong>${doneOf(month)}</strong></div></div>`;
+    const row = x => `<div class="entry"><span class="n"><span class="small mute">${esc(x.d === today() ? 'Today' : parse(x.d).toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'}))}</span><br>${esc(x.title)}${x.note ? `<div class="small mute">“${esc(x.note)}”</div>` : ''}</span><span class="${x.done ? 'good' : 'mute'}" aria-label="${x.done ? 'Done' : 'Not marked'}">${x.done ? '✓' : '–'}</span></div>`;
+    h += `<div style="margin-top:10px">${month.slice(0, 5).map(row).join('')}</div>`;
+    if (month.length > 5) h += `<details class="how"><summary class="small">Older workouts (${month.length - 5})</summary>${month.slice(5).map(row).join('')}</details>`;
+  }
+  h += `</div>` + viewCoachMeasurements();
+  return h + `<div class="card"><h2>Account</h2>
+    ${coach.flag === 'pilot' || coach.mflag === 'pilot' ? `<div class="row between" style="margin-bottom:8px"><span class="small mute">Pilot group (see Admin)</span><button class="chip${t.pilot ? ' primary' : ''}" data-act="wtpilot" data-id="${t.id}" aria-pressed="${t.pilot}">Pilot${t.pilot ? ' ✓' : ''}</button></div>` : ''}
+    <div class="grid2">${t.disabled ? '' : `<button data-act="wtinvite" data-id="${t.id}">${t.username ? 'Reset password' : 'New invite link'}</button>`}
+    <button data-act="wtexport" data-id="${t.id}">Export data</button>
+    <button data-act="wtdisable" data-id="${t.id}"${t.disabled ? '' : ' style="color:var(--bad)"'}>${t.disabled ? 'Enable' : 'Disable'}</button>
+    ${t.disabled ? `<button style="color:var(--bad)" data-act="wtdelete" data-id="${t.id}">Delete for good</button>` : ''}</div></div>`;
 }
 
 const MFIELDS = [['weightKg', 'Weight', 'kg'], ['chestCm', 'Chest', 'cm'], ['waistCm', 'Waist', 'cm'], ['hipsCm', 'Hips', 'cm'], ['armCm', 'Arm', 'cm'], ['thighCm', 'Thigh', 'cm']];
 
-// One trainee's measurements: add or fix an entry, see the history.
+// The open person's measurements: graphs and history, and a form to add or fix an entry.
 function viewCoachMeasurements() {
   const m = coach.meas, cur = m.list.find(x => x.date === m.edit) || {};
-  const fmtD = d => parse(d).toLocaleDateString('en-US', {month:'short', day:'numeric', year:'2-digit'});
-  let h = `<div class="card" id="cm-card"><div class="row between"><h2 style="margin:0">Measurements · ${esc(m.name)}</h2><button data-act="wmclose">Close</button></div>
-    <label for="cm-date">Date</label><input id="cm-date" type="date" max="${today()}" value="${esc(wkVal('cm-date', m.edit || today()))}">
-    <div class="grid2" style="display:grid;grid-template-columns:1fr 1fr;gap:0 10px">` + MFIELDS.map(([k, name, unit]) =>
+  const fmtD = d => parse(d).toLocaleDateString('en-US', {month:'short', day:'numeric', year:d.slice(0, 4) === today().slice(0, 4) ? undefined : '2-digit'});
+  let h = `<div class="card" id="cm-card"><div class="row between"><h2 style="margin:0">Measurements</h2>${m.form ? '' : `<button data-act="wmadd">Add</button>`}</div>
+    ${coach.msg && coach.inCard ? `<div class="note" style="margin-top:10px">${esc(coach.msg)}</div>` : ''}`;
+  if (m.form) return h + `<div style="margin-top:10px"><label for="cm-date">Date</label><input id="cm-date" type="date" max="${today()}" value="${esc(wkVal('cm-date', m.edit || today()))}"></div>
+    <div class="grid2" style="margin-top:10px">` + MFIELDS.map(([k, name, unit]) =>
       `<div><label for="cm-${k}">${name} (${unit})</label><input id="cm-${k}" inputmode="decimal" value="${esc(wkVal('cm-' + k, cur[k] == null ? '' : String(cur[k])))}"></div>`).join('') +
-    `</div>${coach.msg ? `<div class="note" style="margin-top:10px">${esc(coach.msg)}</div>` : ''}<div class="row" style="margin-top:10px"><button class="primary grow" data-act="wmsave">Save</button>${m.edit && m.list.some(x => x.date === m.edit) ? `<button class="grow" style="color:var(--bad)" data-act="wmdel">Delete day</button>` : ''}</div>`;
-  if (!m.list.length) h += `<div class="small mute" style="margin-top:10px">No measurements yet.</div>`;
-  else h += window.ptCharts(MFIELDS, m.list) + `<div style="overflow-x:auto;margin-top:10px"><table><tr><th>Date</th><th>kg</th><th>Chest</th><th>Waist</th><th>Hips</th><th>Arm</th><th>Thigh</th><th></th></tr>` +
-    m.list.map(x => `<tr><td style="white-space:nowrap">${esc(fmtD(x.date))}${x.enteredBy === 'coach' ? ' <span class="small mute">(you)</span>' : ''}</td>` +
-      MFIELDS.map(([k]) => `<td>${x[k] == null ? '–' : esc(String(x[k]))}</td>`).join('') +
-      `<td><button class="x small" data-act="wmedit" data-id="${esc(x.date)}">Edit</button></td></tr>`).join('') + `</table></div>`;
-  return h + `</div>`;
+    `</div><div class="row" style="margin-top:10px"><button class="primary grow" data-act="wmsave">Save</button><button class="grow" data-act="wmcancel">Cancel</button>${m.edit ? `<button class="grow" style="color:var(--bad)" data-act="wmdel">Delete day</button>` : ''}</div></div>`;
+  if (!m.list.length) return h + `<div class="small mute" style="margin-top:10px">No measurements yet.</div></div>`;
+  return h + (window.ptCharts(MFIELDS, m.list) || `<div class="small mute" style="margin-top:10px">A graph appears after measurements on two dates.</div>`) +
+    `<div style="overflow-x:auto;margin-top:10px"><table><tr><th>Date</th><th>kg</th><th>Chest</th><th>Waist</th><th>Hips</th><th>Arm</th><th>Thigh</th></tr>` +
+    m.list.map(x => `<tr><td style="white-space:nowrap"><button class="mbtn" data-act="wmedit" data-id="${esc(x.date)}" aria-label="Edit ${esc(fmtD(x.date))}">${esc(fmtD(x.date))}</button></td>` +
+      MFIELDS.map(([k]) => `<td>${x[k] == null ? '–' : esc(String(x[k]))}</td>`).join('') + `</tr>`).join('') + `</table></div><div class="small mute" style="margin-top:6px">Tap a date to change or delete it.</div></div>`;
 }
 
-function clearMeasDraft() { for (const k of Object.keys(coach.draft)) if (k.startsWith('cm-')) delete coach.draft[k]; }
+function clearDraft(prefix) { for (const k of Object.keys(coach.draft)) if (k.startsWith(prefix)) delete coach.draft[k]; }
 
 // Week planner: Monday to Sunday on one screen, saved with one tap. Past
 // days are shown but not editable. Typed text lives in coach.draft, so a
@@ -1160,7 +1206,9 @@ function viewDoneWeek() {
 }
 
 async function coachAction(act, id) {
-  coach.msg = '';
+  coach.seq++;
+  coach.msg = ''; coach.inCard = ['wmsave', 'wmdel'].includes(act);
+  if (act === 'wsub') { coach.sub = id; render(); window.scrollTo(0, 0); return coachLoad(true); }
   if (act === 'wretry') { coach.status = 'unknown'; return render(); }
   if (act === 'wlogin') {
     const r = await api('POST', '/api/login', {password:$('#w-pass').value});
@@ -1168,24 +1216,23 @@ async function coachAction(act, id) {
     return coachLoad();
   }
   if (act === 'wlogout') { await api('POST', '/api/logout'); coach.status = 'login'; return render(); }
-  if (act === 'wedit') { coach.editing = id; return render(); }
-  if (act === 'wcancel') { coach.editing = null; return render(); }
+  if (act === 'wedit' || act === 'wcancel') { coach.editing = act === 'wedit' ? id : null; clearDraft('wo-'); return render(); }
   if (act === 'wcopy') {
     const prev = coach.workouts[addDays(id, -7)];
-    if (prev) { $('#wo-title').value = prev.title; $('#wo-body').value = prev.body; }
+    if (prev) { coach.draft['wo-title'] = prev.title; coach.draft['wo-body'] = prev.body; render(); }
     return;
   }
   if (act === 'wsave') {
     const r = await api('PUT', '/api/workouts/' + id, {title:$('#wo-title').value, body:$('#wo-body').value});
-    if (r.status === 401) { coach.status = 'login'; coach.msg = 'Your session expired. Log in again; your text was not saved.'; return render(); }
+    if (r.status === 401) { coach.status = 'login'; coach.msg = 'Your session expired. Log in again; your text is still in the editor.'; return render(); }
     if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not save.'; return render(); }
-    coach.workouts[id] = r.data; coach.editing = null; coach.msg = 'Saved.'; return render();
+    coach.workouts[id] = r.data; coach.editing = null; clearDraft('wo-'); coach.msg = 'Saved.'; return render();
   }
   if (act === 'wdel') {
     if (!confirm('Delete this workout?')) return;
     const r = await api('DELETE', '/api/workouts/' + id);
     if (!r.ok && r.status !== 404) { coach.msg = (r.data && r.data.error) || 'Could not delete.'; return render(); }
-    delete coach.workouts[id]; coach.editing = null; return render();
+    delete coach.workouts[id]; coach.editing = null; clearDraft('wo-'); return render();
   }
   if (act === 'wsharecopy') {
     try { await navigator.clipboard.writeText($('#w-link').value); coach.msg = 'Link copied.'; }
@@ -1203,7 +1250,7 @@ async function coachAction(act, id) {
     const r = await api('POST', '/api/trainees', {name:$('#t-name').value});
     if (r.status === 401) { coach.status = 'login'; return render(); }
     if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not add.'; return render(); }
-    coach.invite = {name:r.data.trainee.name, path:r.data.invitePath};
+    coach.invite = {name:r.data.trainee.name, path:r.data.invitePath}; clearDraft('t-name');
     return coachLoad();
   }
   if (act === 'wtinvite') {
@@ -1250,13 +1297,17 @@ async function coachAction(act, id) {
   if (act === 'wmopen') {
     const t = coach.trainees.find(x => String(x.id) === id);
     const r = await api('GET', `/api/trainees/${id}/measurements`);
+    if (r.status === 401) { coach.status = 'login'; return render(); }
     if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not load measurements.'; return render(); }
-    coach.meas = {id, name:t ? t.name : '', list:r.data.measurements, edit:''}; clearMeasDraft(); render();
+    coach.meas = {id, name:t ? t.name : '', list:r.data.measurements, edit:'', form:false}; coach.invite = null; clearDraft('cm-'); render(); window.scrollTo(0, 0);
+    return coachLoad(true);
+  }
+  if (act === 'wmclose') { coach.meas = null; coach.invite = null; clearDraft('cm-'); render(); return window.scrollTo(0, 0); }
+  if (act === 'wmadd' || act === 'wmedit' || act === 'wmcancel') {
+    Object.assign(coach.meas, {edit:act === 'wmedit' ? id : '', form:act !== 'wmcancel'}); clearDraft('cm-'); render();
     const c = document.getElementById('cm-card'); if (c) c.scrollIntoView();
     return;
   }
-  if (act === 'wmclose') { coach.meas = null; clearMeasDraft(); return render(); }
-  if (act === 'wmedit') { coach.meas.edit = id; clearMeasDraft(); return render(); }
   if (act === 'wmsave' || act === 'wmdel') {
     const m = coach.meas, date = $('#cm-date').value;
     if (!date) { coach.msg = 'Pick a date.'; return render(); }
@@ -1278,7 +1329,7 @@ async function coachAction(act, id) {
     }
     if (r.status === 401) { coach.status = 'login'; return render(); }
     if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not save.'; return render(); }
-    m.list = r.data.measurements; m.edit = ''; clearMeasDraft();
+    m.list = r.data.measurements; m.edit = ''; m.form = false; clearDraft('cm-');
     coach.msg = act === 'wmdel' ? 'Deleted.' : `Saved ${m.name}'s measurements.`; return render();
   }
   if (act === 'wkopen') {
@@ -1339,7 +1390,7 @@ function render() {
   let body = ui.tab === 'plan' ? viewPlan() : ui.tab === 'today' ? viewToday() : ui.tab === 'week' ? viewWeek() : ui.tab === 'coach' ? viewCoach() : ui.tab === 'shop' ? viewShop() : viewSettings();
   app.innerHTML = body + `<nav><button data-act="tab" data-id="plan" class="${ui.tab === 'plan' || ui.tab === 'shop' ? 'on' : ''}">Plan</button><button data-act="tab" data-id="today" class="${ui.tab === 'today' ? 'on' : ''}">Today</button><button data-act="tab" data-id="week" class="${ui.tab === 'week' ? 'on' : ''}">Progress</button><button data-act="tab" data-id="coach" class="${ui.tab === 'coach' ? 'on' : ''}">Coach</button><button data-act="tab" data-id="settings" class="${ui.tab === 'settings' ? 'on' : ''}">Settings</button></nav>`;
   window.scrollTo(0, scroll);
-  if (keep && (keep.startsWith('qa-') || keep.startsWith('mn-') || keep.startsWith('wk-') || keep.startsWith('cm-'))) { const el = document.getElementById(keep); if (el) el.focus(); }
+  if (keep && (keep.startsWith('qa-') || keep.startsWith('mn-') || keep.startsWith('wk-') || keep.startsWith('cm-') || keep.startsWith('wo-') || keep === 't-name')) { const el = document.getElementById(keep); if (el) el.focus(); }
 }
 
 /* ---------- actions ---------- */
@@ -1363,7 +1414,7 @@ function onClick(ev) {
   if (!el) return;
   const act = el.dataset.act, id = el.dataset.id, n = el.dataset.n;
   if (COACH_ACTS.has(act)) { coachAction(act, id); return; }
-  if (act === 'tab') { ui.tab = id; ui.pick = null; ui.mark = null; ui.fp = null; render(); window.scrollTo(0, 0); }
+  if (act === 'tab') { ui.tab = id; ui.pick = null; ui.mark = null; ui.fp = null; render(); window.scrollTo(0, 0); if (id === 'coach' && coach.status === 'in') coachLoad(true); }
   else if (act === 'bodyadd') { ui.tab = 'today'; ui.date = today(); render(); const c = $('#body-card'); if (c) c.scrollIntoView({block:'start'}); }
   else if (act === 'day') { ui.date = addDays(ui.date, Number(n)); ui.pick = null; ui.mark = null; ui.fp = null; render(); }
   else if (act === 'bfopt') { setBreakfast(ui.date, id); ui.pick = null; render(); }
@@ -1477,7 +1528,7 @@ document.addEventListener('change', onChange);
 document.addEventListener('input', ev => {
   const id = ev.target && ev.target.id;
   if (id === 'fp-q' && ui.fp) { ui.fp.q = ev.target.value; const r = document.getElementById('fp-res'); if (r) r.innerHTML = fpResults(); return; }
-  if (id && (id.startsWith('wk-') || id.startsWith('cm-'))) coach.draft[id] = ev.target.value;
+  if (id && /^(wk-|cm-|wo-|t-name)/.test(id)) coach.draft[id] = ev.target.value;
 });
 render();
 
