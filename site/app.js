@@ -211,6 +211,9 @@ async function sync() {
 }
 const ui = {tab:'plan', date:today(), pick:null, mark:null, msg:'', fp:null};   // fp: the food picker while open
 
+// Your own body measurements live in the day log (synced like everything else),
+// apart from the trainees' (api/measurements.go). Weight has its own chart.
+const BODY = [['waist', 'Waist', 'cm'], ['chest', 'Chest', 'cm'], ['hips', 'Hips', 'cm'], ['arm', 'Arm', 'cm'], ['thigh', 'Thigh', 'cm']];
 const blank = () => ({entries:[], supps:{}, water:0, weight:'', waist:'', train:'', notes:'', marks:{}});
 const getDay = d => S.days[d] || blank();
 const edit = (d, fn) => { if (!S.days[d]) S.days[d] = blank(); fn(S.days[d]); save(); };
@@ -806,12 +809,13 @@ function viewToday() {
   h += `<div class="card"><h2>Supplements</h2>` +
     SUPPS.map(x => `<label class="check" style="color:var(--ink);font-size:16px;margin:0"><input type="checkbox" data-act="supp" data-id="${x.id}" ${day.supps[x.id] ? 'checked' : ''}><span>${esc(x.l)}</span></label>`).join('') + `</div>`;
 
-  h += `<div class="card"><h2>Body and training</h2>
-    <div class="grid2"><div><label for="f-weight">Weight (kg)</label><input id="f-weight" data-field="weight" inputmode="decimal" value="${esc(day.weight)}"></div>
-    <div><label for="f-waist">Waist at navel (cm)</label><input id="f-waist" data-field="waist" inputmode="decimal" value="${esc(day.waist)}"></div></div>
-    <div style="margin-top:10px"><label for="f-train">Training today</label><select id="f-train" data-field="train"><option value="">Not set</option>${TRAIN.map(x => `<option ${day.train === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
-    <div style="margin-top:10px"><label for="f-notes">Notes</label><textarea id="f-notes" data-field="notes">${esc(day.notes)}</textarea></div>
-    <div class="mute small" style="margin-top:6px">Weigh after the toilet, before water. Waist weekly (Sunday).</div></div>`;
+  h += `<div class="card" id="body-card"><h2>Measurements</h2>
+    <div class="grid2"><div><label for="f-weight">Weight (kg)</label><input id="f-weight" data-field="weight" inputmode="decimal" value="${esc(day.weight)}"></div>` +
+    BODY.map(([k, name]) => `<div><label for="f-${k}">${k === 'waist' ? 'Waist at navel' : name} (cm)</label><input id="f-${k}" data-field="${k}" inputmode="decimal" value="${esc(day[k])}"></div>`).join('') + `</div>
+    <div class="mute small" style="margin-top:8px">Weigh after the toilet, before water. Tape measurements weekly (Sunday); fill in only what you measured. Graphs are on the Progress tab.</div></div>`;
+  h += `<div class="card"><h2>Training and notes</h2>
+    <div><label for="f-train">Training today</label><select id="f-train" data-field="train"><option value="">Not set</option>${TRAIN.map(x => `<option ${day.train === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+    <div style="margin-top:10px"><label for="f-notes">Notes</label><textarea id="f-notes" data-field="notes">${esc(day.notes)}</textarea></div></div>`;
   return h;
 }
 
@@ -870,6 +874,16 @@ function analysis() {
   return a;
 }
 
+function viewBody() {
+  const list = Object.keys(S.days).sort().reverse().map(d => Object.fromEntries([['date', d], ...BODY.map(([k]) => [k, num(S.days[d][k])])])).filter(m => BODY.some(([k]) => m[k] !== null));
+  const nice = d => parse(d).toLocaleDateString('en-US', {month:'short', day:'numeric', year:d.slice(0, 4) === today().slice(0, 4) ? undefined : '2-digit'});
+  let h = `<div class="card"><div class="row between"><h2 style="margin:0">Measurements</h2><button data-act="bodyadd">Add today's</button></div>`;
+  if (!list.length) return h + `<div class="mute small" style="margin-top:8px">No tape measurements yet: waist, chest, hips, arm, thigh. A graph appears once you have measured on two days.</div></div>`;
+  h += window.ptCharts(BODY, list) || `<div class="mute small" style="margin-top:8px">A graph appears once you have measured on two days.</div>`;
+  return h + `<table style="margin-top:12px"><tr><th>Date</th>${BODY.map(([, name]) => `<th>${name}</th>`).join('')}</tr>` +
+    list.slice(0, 12).map(m => `<tr><td>${nice(m.date)}</td>${BODY.map(([k]) => `<td>${m[k] === null ? '–' : fmt(m[k], 1)}</td>`).join('')}</tr>`).join('') + `</table></div>`;
+}
+
 function viewWeek() {
   const s = S.settings, end = today(), a = analysis();
   const all = Object.keys(S.days).filter(d => num(S.days[d].weight) !== null).sort();
@@ -899,12 +913,7 @@ function viewWeek() {
   }
   h += `<div class="grid2" style="margin-top:12px"><div><div class="mute small">Sessions trained</div><strong>${a.train} (plan: 7)</strong></div><div><div class="mute small">Supplement checklist</div><strong>${a.supp === null ? '–' : a.supp + '%'}</strong></div></div></div>`;
 
-  // waist
-  const wst = Object.keys(S.days).filter(d => num(S.days[d].waist) !== null).sort();
-  if (wst.length) {
-    const first = num(S.days[wst[0]].waist), lastW = num(S.days[wst[wst.length - 1]].waist);
-    h += `<div class="card"><h2>Waist</h2><strong>${fmt(lastW, 1)} cm</strong> <span class="mute small">(${lastW - first <= 0 ? '' : '+'}${fmt(lastW - first, 1)} cm since ${wst[0]})</span></div>`;
-  }
+  h += viewBody();
 
   // missed or partly done steps and notes, last 7 days (from "Missed / note" on the Plan tab)
   const marked = [];
@@ -1053,7 +1062,7 @@ function viewCoachMeasurements() {
       `<div><label for="cm-${k}">${name} (${unit})</label><input id="cm-${k}" inputmode="decimal" value="${esc(wkVal('cm-' + k, cur[k] == null ? '' : String(cur[k])))}"></div>`).join('') +
     `</div>${coach.msg ? `<div class="note" style="margin-top:10px">${esc(coach.msg)}</div>` : ''}<div class="row" style="margin-top:10px"><button class="primary grow" data-act="wmsave">Save</button>${m.edit && m.list.some(x => x.date === m.edit) ? `<button class="grow" style="color:var(--bad)" data-act="wmdel">Delete day</button>` : ''}</div>`;
   if (!m.list.length) h += `<div class="small mute" style="margin-top:10px">No measurements yet.</div>`;
-  else h += `<div style="overflow-x:auto;margin-top:10px"><table><tr><th>Date</th><th>kg</th><th>Chest</th><th>Waist</th><th>Hips</th><th>Arm</th><th>Thigh</th><th></th></tr>` +
+  else h += window.ptCharts(MFIELDS, m.list) + `<div style="overflow-x:auto;margin-top:10px"><table><tr><th>Date</th><th>kg</th><th>Chest</th><th>Waist</th><th>Hips</th><th>Arm</th><th>Thigh</th><th></th></tr>` +
     m.list.map(x => `<tr><td style="white-space:nowrap">${esc(fmtD(x.date))}${x.enteredBy === 'coach' ? ' <span class="small mute">(you)</span>' : ''}</td>` +
       MFIELDS.map(([k]) => `<td>${x[k] == null ? '–' : esc(String(x[k]))}</td>`).join('') +
       `<td><button class="x small" data-act="wmedit" data-id="${esc(x.date)}">Edit</button></td></tr>`).join('') + `</table></div>`;
@@ -1355,6 +1364,7 @@ function onClick(ev) {
   const act = el.dataset.act, id = el.dataset.id, n = el.dataset.n;
   if (COACH_ACTS.has(act)) { coachAction(act, id); return; }
   if (act === 'tab') { ui.tab = id; ui.pick = null; ui.mark = null; ui.fp = null; render(); window.scrollTo(0, 0); }
+  else if (act === 'bodyadd') { ui.tab = 'today'; ui.date = today(); render(); const c = $('#body-card'); if (c) c.scrollIntoView({block:'start'}); }
   else if (act === 'day') { ui.date = addDays(ui.date, Number(n)); ui.pick = null; ui.mark = null; ui.fp = null; render(); }
   else if (act === 'bfopt') { setBreakfast(ui.date, id); ui.pick = null; render(); }
   else if (act === 'addopt') { const o = OPTS.find(q => q.id === id); ui.pick = null; if (o) addFoods(o.foods, BF.name); render(); }
@@ -1433,7 +1443,8 @@ function onChange(ev) {
     render();
   } else if (el.dataset.field) {
     const f = el.dataset.field;
-    edit(ui.date, d => { d[f] = el.value; });
+    const v = f === 'weight' || BODY.some(([k]) => k === f) ? el.value.trim().replace(',', '.') : el.value;
+    edit(ui.date, d => { d[f] = v; });
     if (f === 'train') render();
   } else if (el.dataset.chat) {
     const v = el.value.trim().replace(/[?#].*$/, '');

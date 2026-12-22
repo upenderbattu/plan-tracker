@@ -4,8 +4,8 @@ A phone-first web app for daily diet, macros, supplements and weekly progress, p
 
 ## What it does
 
-- **Today:** one-tap meal logging from the plan's menu (with protein swaps), quick-add for anything else, running calories / protein / carbs / fat / saturated fat / fiber / water against your targets, supplement checklist, weight, waist and training.
-- **Progress:** weight chart with a 7-day average and goal line, the weekly adjustment rule (cut or add 150 kcal), a 7-day adherence table and a 14-day log.
+- **Today:** one-tap meal logging from the plan's menu (with protein swaps), quick-add for anything else, running calories / protein / carbs / fat / saturated fat / fiber / water against your targets, supplement checklist, weight, tape measurements (waist, chest, hips, arm, thigh) and training.
+- **Progress:** weight chart with a 7-day average and goal line, the weekly adjustment rule (cut or add 150 kcal), a graph per tape measurement, a 7-day adherence table and a 14-day log.
 - **Settings:** edit targets, export / import a JSON backup.
 
 - **Sync:** log on the phone, see it on the laptop. A day edited on two devices while offline is merged, food by food.
@@ -24,7 +24,7 @@ Install on your phone: iPhone Safari → Share → Add to Home Screen. Android C
 - **Log what you actually ate**: a food list (plan foods plus about 70 everyday dishes) with ½ to 3 portions, from the Today tab or "Ate something else" on a Plan meal. Quick add takes fiber too.
 - **Rest of today** (Plan tab): where the day is heading against your targets, with suggested changes to the meals still to come; "Apply to the plan" writes them, "Back to plan" undoes them.
 - **Coach** (password login, 30-day session cookie): post one workout per day for the next two weeks, copy last week's, reset the trainee link. **Plan a week** fills Monday to Sunday (this week or next) on one screen and saves it with one tap; empty days are rest days, clearing a saved day deletes it.
-- **Measurements** (flag `measurements`, Off / Pilot / Everyone in the Coach tab): each trainee logs weight (kg) and chest, waist, hips, arm, thigh (cm) on /t and sees their own history and change since the first entry; only they and the coach see it. The coach can add or fix anyone's entries under Trainee accounts → Measurements.
+- **Measurements** (flag `measurements`, Off / Pilot / Everyone in the Coach tab): each trainee logs weight (kg) and chest, waist, hips, arm, thigh (cm) on /t and sees their own history and a graph per measurement with the change since the first entry; only they and the coach see it. The coach can add or fix anyone's entries under Trainee accounts → Measurements.
 - **Trainees** (no account): the private link `/w/<token>` shows today's and tomorrow's workout, nothing else. Resetting the link revokes the old one.
 - **Trainee accounts** (behind the feature flag `trainee_accounts`, switched in the Coach tab: Off / Pilot / Everyone): the coach adds a trainee by name and sends them a one-time invite link (7 days); they choose a username and password and log in at `/t`. They see today's workout only, tick **Done**, add a note, and see who else finished today and everyone's notes. A new link from the coach resets a password. Trainee logins use their own table and cookie and can never reach the tracker or any coach endpoint. Flag Off: nobody can log in, and the shared link works as before. The coach can export everything stored about a trainee, and delete a disabled one for good (backups keep it for up to 14 more days).
 - **Ops**: `/healthz` (liveness), `/readyz` (database reachable), Prometheus metrics on a separate port (`:9090`), JSON logs, graceful shutdown on SIGTERM, migrations on start (advisory-locked).

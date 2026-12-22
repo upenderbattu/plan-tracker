@@ -261,7 +261,7 @@ func (a *App) loginPage(w http.ResponseWriter, r *http.Request) {
 // pages need, plus files that say nothing about you. Everything else (the
 // tracker itself, with your diet plan in it) needs the coach session.
 var publicFiles = map[string]bool{
-	"/login.js": true, "/w.js": true, "/t.js": true, "/sw.js": true,
+	"/login.js": true, "/w.js": true, "/t.js": true, "/chart.js": true, "/sw.js": true,
 	"/manifest.webmanifest": true, "/icon-192.png": true, "/icon-512.png": true,
 }
 

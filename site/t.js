@@ -14,7 +14,6 @@
   const FIELDS = [['weightKg', 'Weight', 'kg'], ['chestCm', 'Chest', 'cm'], ['waistCm', 'Waist', 'cm'], ['hipsCm', 'Hips', 'cm'], ['armCm', 'Arm', 'cm'], ['thighCm', 'Thigh', 'cm']];
   const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const num = v => v == null ? '' : String(v);
-  const signed = (x, unit) => (x > 0 ? '+' : x < 0 ? '−' : '±') + Math.abs(Math.round(x * 10) / 10) + ' ' + unit;
   let busy = false;
 
   async function api(method, path, body) {
@@ -128,14 +127,7 @@
       <button class="primary full" data-act="msave">Save measurements</button>
       ${measEdit && meas.some(m => m.date === measEdit) ? `<button class="full" data-act="mdel" style="color:var(--bad)">Delete this day</button>` : ''}
       <div id="mm" class="msg"></div>`;
-    if (meas.length > 1) {
-      const first = meas[meas.length - 1], parts = [];
-      for (const [k, name, unit] of FIELDS) {
-        const a = meas.slice().reverse().find(m => m[k] != null), b = meas.find(m => m[k] != null);
-        if (a && b && a.date !== b.date) parts.push(`${name} ${signed(b[k] - a[k], unit)}`);
-      }
-      if (parts.length) h += `<div class="small" style="margin-top:12px"><strong>Since ${esc(nice(first.date, {month:'short', day:'numeric'}))}:</strong> ${esc(parts.join(' · '))}</div>`;
-    }
+    h += window.ptCharts(FIELDS, meas);
     if (meas.length) {
       h += `<div style="overflow-x:auto;margin-top:10px"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr>` +
         ['Date', 'kg', 'Chest', 'Waist', 'Hips', 'Arm', 'Thigh', ''].map(x => `<th style="text-align:left;padding:4px 6px 4px 0;color:var(--mute);font-weight:600">${x}</th>`).join('') + `</tr>` +

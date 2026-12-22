@@ -34,7 +34,7 @@ function browser(pathname, routes) {
   w.window = w; w.self = w; w.globalThis = w;
   return {w, el, click:data => { const t = {dataset:data}; t.closest = () => t; for (const fn of listeners.click || []) fn({target:t, preventDefault() {}}); }};
 }
-const run = (b, file) => vm.runInNewContext(read(file), b.w, {filename:'site/' + file});
+const run = (b, file) => { for (const f of ['chart.js', file]) vm.runInNewContext(read(f), b.w, {filename:'site/' + f}); };
 
 process.on('unhandledRejection', e => problems.push('unhandled error: ' + (e && e.stack || e)));
 
@@ -75,6 +75,16 @@ else {
     try { app.click({act:'tab', id:tab}); await settle(); draw(tab + ' tab'); } catch (e) { problems.push(`${tab} tab: ${e.stack}`); }
   }
   check(app.el('app').innerHTML.length && T.ui.tab === 'shop', 'tabs do not switch');
+
+  // Your own measurements: a graph per measurement with two dates, none with one.
+  const days = T.S().days, graphs = html => (html.match(/class="pt-chart"/g) || []).length;
+  days['2026-12-06'] = {entries:[], supps:{}, water:0, waist:'86,5', chest:'100', notes:'', marks:{}};
+  days['2026-12-13'] = {entries:[], supps:{}, water:0, waist:'85', arm:'33', notes:'', marks:{}};
+  app.click({act:'tab', id:'week'}); draw('progress with measurements');
+  check(graphs(app.el('app').innerHTML) === 1 && app.el('app').innerHTML.includes('85 cm'), 'progress: expected one graph (waist)');
+  days['2026-12-13'].waist = ''; app.click({act:'tab', id:'week'}); draw('progress with single measurements');
+  check(graphs(app.el('app').innerHTML) === 0, 'progress: a graph from a single measurement');
+  delete days['2026-12-06']; delete days['2026-12-13'];
 
   // 3. The app and the Claude connector (dayPlan in api/plan.go) agree on each
   //    day: which meals, when, which foods, and what one tap logs.
