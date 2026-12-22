@@ -9,9 +9,17 @@ package main
 //
 // days:    the log of one day (what was eaten, supplements, weight...).
 // changes: a change to one meal of one day's plan (api/mcp.go, the Claude connector).
-// Conflicts: last write wins per row, by updatedAt (the edit time). The response
-// carries every row with rev > cursor, plus the current row of everything pushed
-// in this request, so a device whose push lost learns the winner immediately.
+// The response carries every row with rev > cursor, plus the current row of
+// everything pushed in this request, so a device whose push was not taken learns
+// the stored row immediately.
+//
+// Conflicts, days: a pushed day names the revision it was edited from ("base";
+// 0 = the device knows of no stored copy). If the stored day has another
+// revision, someone else changed it meanwhile: the push is not written, the
+// device merges both edits (mergeDay in site/app.js) and pushes the result. A
+// day without "base" (app versions before 2026-12-22, and a device's first upload) falls
+// back to last write wins by updatedAt.
+// Conflicts, plan changes and settings: last write wins per row, by updatedAt.
 
 import (
 	"bytes"
@@ -41,6 +49,8 @@ type SyncDay struct {
 	Date      string          `json:"date"`
 	Data      json.RawMessage `json:"data"`
 	UpdatedAt time.Time       `json:"updatedAt"`
+	Base      *int64          `json:"base,omitempty"` // pushes only: the rev this edit started from
+	Rev       int64           `json:"rev,omitempty"`  // responses only: the stored rev
 }
 
 type SyncChange struct {
@@ -169,12 +179,16 @@ func (s *Store) Sync(ctx context.Context, in syncRequest) (syncResponse, error) 
 		pushedDays := make([]string, 0, len(in.Days))
 		for _, d := range in.Days {
 			pushedDays = append(pushedDays, d.Date)
+			// With a base, updated_at still only moves forward, so a device on the
+			// old app can't win with an edit older than the merged one.
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO diet_days (day, data, updated_at) VALUES ($1, $2, $3)
 				ON CONFLICT (day) DO UPDATE
-				SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at, rev = nextval('diet_rev')
-				WHERE diet_days.updated_at < EXCLUDED.updated_at`,
-				d.Date, d.Data, d.UpdatedAt); err != nil {
+				SET data = EXCLUDED.data, rev = nextval('diet_rev'),
+				    updated_at = GREATEST(EXCLUDED.updated_at, diet_days.updated_at + interval '1 millisecond')
+				WHERE CASE WHEN $4::bigint IS NULL THEN diet_days.updated_at < EXCLUDED.updated_at
+				           ELSE diet_days.rev = $4 END`,
+				d.Date, d.Data, d.UpdatedAt, d.Base); err != nil {
 				return err
 			}
 		}
@@ -224,7 +238,7 @@ func (s *Store) Sync(ctx context.Context, in syncRequest) (syncResponse, error) 
 			}
 			n++
 			if kind == "day" {
-				out.Days = append(out.Days, SyncDay{Date: date, Data: data, UpdatedAt: at.UTC()})
+				out.Days = append(out.Days, SyncDay{Date: date, Data: data, UpdatedAt: at.UTC(), Rev: rev})
 			} else {
 				out.Changes = append(out.Changes, SyncChange{Date: date, Meal: meal, Data: data, UpdatedAt: at.UTC()})
 			}

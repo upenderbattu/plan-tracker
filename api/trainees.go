@@ -12,6 +12,7 @@ package main
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -262,6 +263,32 @@ func (s *Store) UpdateTrainee(ctx context.Context, id int64, pilot, disabled *bo
 	return found, err
 }
 
+// DeleteTrainee removes a disabled trainee and, through ON DELETE CASCADE,
+// everything stored about them: logins, invites, done marks, notes, measurements.
+func (s *Store) DeleteTrainee(ctx context.Context, id int64) (bool, error) {
+	tag, err := s.db.Exec(ctx, `DELETE FROM trainees WHERE id = $1 AND disabled_at IS NOT NULL`, id)
+	return tag.RowsAffected() > 0, err
+}
+
+// TraineeMarks returns every done mark and note of one trainee, oldest first.
+func (s *Store) TraineeMarks(ctx context.Context, id int64) ([]DoneMark, error) {
+	rows, err := s.db.Query(ctx, `SELECT to_char(d.day, 'YYYY-MM-DD'), d.trainee_id, t.name, d.done, d.note, d.updated_at
+		FROM workout_done d JOIN trainees t ON t.id = d.trainee_id WHERE d.trainee_id = $1 ORDER BY d.day`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []DoneMark{}
+	for rows.Next() {
+		var m DoneMark
+		if err := rows.Scan(&m.Date, &m.TraineeID, &m.Name, &m.Done, &m.Note, &m.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) PutDone(ctx context.Context, day string, traineeID int64, done bool, note string) error {
 	_, err := s.db.Exec(ctx, `INSERT INTO workout_done (day, trainee_id, done, note) VALUES ($1::date, $2, $3, $4)
 		ON CONFLICT (day, trainee_id) DO UPDATE SET done = EXCLUDED.done, note = EXCLUDED.note, updated_at = now()`,
@@ -464,6 +491,63 @@ func (a *App) patchTrainee(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, t)
 }
 
+// deleteTrainee is final, so it takes two steps: disable first, then delete.
+func (a *App) deleteTrainee(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.traineeIDParam(w, r)
+	if !ok {
+		return
+	}
+	deleted, err := a.store.DeleteTrainee(r.Context(), id)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	if deleted {
+		a.log.Info("trainee deleted", "id", id)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	t, err := a.store.GetTrainee(r.Context(), id)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	if t == nil {
+		writeError(w, http.StatusNotFound, "no such trainee")
+		return
+	}
+	writeError(w, http.StatusConflict, "disable the account first")
+}
+
+// exportTrainee returns everything stored about one trainee, except secrets.
+func (a *App) exportTrainee(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.traineeIDParam(w, r)
+	if !ok {
+		return
+	}
+	t, err := a.store.GetTrainee(r.Context(), id)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	if t == nil {
+		writeError(w, http.StatusNotFound, "no such trainee")
+		return
+	}
+	marks, err := a.store.TraineeMarks(r.Context(), id)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	meas, err := a.store.ListMeasurements(r.Context(), id, math.MaxInt32)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"exportedAt": a.now().UTC(), "trainee": t, "workouts": marks, "measurements": meas})
+}
+
 func (a *App) traineeIDParam(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -537,7 +621,7 @@ func (a *App) setTraineeCookie(w http.ResponseWriter, r *http.Request, id int64)
 }
 
 func (a *App) traineeLogin(w http.ResponseWriter, r *http.Request) {
-	if !a.limiter.allow(a.clientIP(r)) {
+	if !a.teamLimiter.allow(a.clientIP(r)) {
 		w.Header().Set("Retry-After", "60")
 		writeError(w, http.StatusTooManyRequests, "too many attempts, try again in a minute")
 		return
@@ -623,7 +707,7 @@ func (a *App) inviteInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) acceptInvite(w http.ResponseWriter, r *http.Request) {
-	if !a.limiter.allow(a.clientIP(r)) {
+	if !a.teamLimiter.allow(a.clientIP(r)) {
 		w.Header().Set("Retry-After", "60")
 		writeError(w, http.StatusTooManyRequests, "too many attempts, try again in a minute")
 		return

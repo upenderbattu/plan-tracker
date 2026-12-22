@@ -29,7 +29,7 @@ function browser(pathname, routes) {
     navigator:{}, history:{replaceState:(a, b, url) => { location.pathname = url; }},
     addEventListener:on, scrollTo() {}, scrollY:0, confirm:() => true, alert:m => { throw new Error('alert: ' + m); },
     setTimeout:() => 0, clearTimeout() {}, setInterval:() => 0, clearInterval() {},
-    fetch:async (url, opt = {}) => routes(opt.method || 'GET', String(url)),
+    fetch:async (url, opt = {}) => routes(opt.method || 'GET', String(url), opt),
   };
   w.window = w; w.self = w; w.globalThis = w;
   return {w, el, click:data => { const t = {dataset:data}; t.closest = () => t; for (const fn of listeners.click || []) fn({target:t, preventDefault() {}}); }};
@@ -124,6 +124,86 @@ t = await trainee(true, 404);
 check(t.html.includes('Test Person') && !t.html.includes('id="login"') && t.path === '/t', `used invite, logged in: expected the workout page, got ${t.path} ${t.html.slice(0, 300)}`);
 t = await trainee(false, 200);
 check(t.html.includes('id="inv"'), `new invite: expected the sign-up form, got ${t.html.slice(0, 300)}`);
+
+// 5. Sync: two devices edit the same day while offline; both keep everything.
+//    `server` follows the rules of api/sync.go (tested there): a day whose base
+//    is not the stored revision is not written, and pushed days always come back.
+const sorted = v => JSON.parse(JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().reverse().map(q => [q, x[q]])) : x));
+const server = {rev:0, days:{}, loseAnswer:false,
+  sync({cursor, days}) {
+    for (const p of days) {
+      const have = this.days[p.date];
+      if (have && (p.base === undefined ? have.updatedAt >= p.updatedAt : p.base !== have.rev)) continue;
+      this.days[p.date] = {date:p.date, data:sorted(p.data), updatedAt:p.updatedAt, rev:++this.rev};
+    }
+    const out = Object.values(this.days).filter(d => d.rev > cursor || days.some(p => p.date === d.date));
+    return {cursor:Math.max(cursor, ...out.map(d => d.rev)), days:out, changes:[], settings:null, more:false};
+  }};
+const device = async stored => {
+  const dev = {online:true};
+  const b = browser('/', (method, url, opt) => {
+    if (url === 'plan.json') return answer(200, JSON.parse(read('plan.json')));
+    if (url !== '/api/sync') return answer(503, {error:'not in this test'});
+    if (!dev.online) throw new Error('offline');
+    const res = server.sync(JSON.parse(opt.body));
+    if (server.loseAnswer) { server.loseAnswer = false; throw new Error('answer lost'); }
+    return answer(200, res);
+  });
+  for (const k in stored || {}) b.w.localStorage.setItem(k, stored[k]);
+  run(b, 'app.js');
+  await settle();
+  dev.T = b.w.__tracker;
+  dev.edit = fn => { fn(dev.T.S().days[D] = dev.T.S().days[D] || {entries:[], supps:{}, water:0, weight:'', notes:'', marks:{}}); dev.T.save(); };
+  dev.sync = async () => { await dev.T.sync(); await settle(); };
+  dev.day = () => dev.T.S().days[D] || {entries:[]};
+  dev.names = () => dev.day().entries.map(e => e.name).sort().join(', ');
+  dev.stored = () => Object.fromEntries(['plan_tracker_v1', 'plan_tracker_sync_v1'].map(k => [k, b.w.localStorage.getItem(k)]));
+  return dev;
+};
+const D = '2026-12-01', eat = (id, name) => ({id, meal:'Quick add', name, k:100, p:1, c:1, f:1, s:0, fi:0, src:null});
+const same = (what, got, want) => check(JSON.stringify(got) === JSON.stringify(want), `sync, ${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+const phone = await device(), mac = await device();
+phone.edit(d => { d.entries.push(eat('a', 'Oats'), eat('b', 'Egg')); d.supps.zmo = true; d.water = 500; });
+await phone.sync(); await mac.sync();
+same('first pull', mac.names(), 'Egg, Oats');
+phone.online = mac.online = false;
+phone.edit(d => { d.entries.push(eat('c', 'Rice'), eat('p', 'Tea')); d.supps.mg = true; d.weight = '80'; });
+mac.edit(d => { d.entries = d.entries.filter(e => e.id !== 'b'); d.entries.push(eat('d', 'Dal'), eat('m', 'Tea')); d.supps.zmo = false; d.notes = 'from the mac'; });
+await phone.sync(); await mac.sync();
+phone.online = mac.online = true;
+await phone.sync(); await mac.sync(); await phone.sync();
+for (const [n, x] of [['phone', phone], ['mac', mac]]) {
+  same(n + ' foods after both edited', x.names(), 'Dal, Oats, Rice, Tea');
+  same(n + ' other fields', [x.day().supps.zmo, x.day().supps.mg, x.day().weight, x.day().notes, x.day().water], [false, true, '80', 'from the mac', 500]);
+  same(n + ' waiting changes', Object.keys(x.T.Y().dirty), []);
+}
+// The same field changed on both: the newer edit wins, on both devices.
+phone.edit(d => { d.notes = 'older'; }); await new Promise(r => setTimeout(r, 5)); mac.edit(d => { d.notes = 'newer'; });
+await mac.sync(); await phone.sync(); await mac.sync();
+same('same field on both', [phone.day().notes, mac.day().notes], ['newer', 'newer']);
+// The answer to a push gets lost, then the food just sent is deleted: it stays deleted.
+phone.edit(d => { d.entries.push(eat('x', 'Mistake')); });
+server.loseAnswer = true; await phone.sync();
+phone.edit(d => { d.entries = d.entries.filter(e => e.id !== 'x'); });
+await phone.sync(); await mac.sync();
+same('delete after a lost answer', [phone.names(), mac.names()], ['Dal, Oats, Rice, Tea', 'Dal, Oats, Rice, Tea']);
+// A device that last synced with the app version before merging knows no revisions.
+const old = phone.stored(), sy = JSON.parse(old.plan_tracker_sync_v1);
+for (const k of ['revs', 'base', 'tried']) delete sy[k];
+old.plan_tracker_sync_v1 = JSON.stringify(sy);
+const updated = await device(old);
+updated.edit(d => { d.entries.push(eat('u', 'Upma')); });
+mac.edit(d => { d.entries = d.entries.filter(e => e.id !== 'c'); });
+await mac.sync(); await updated.sync(); await mac.sync();
+same('first sync after the update', [updated.names(), mac.names()], ['Dal, Oats, Tea, Upma', 'Dal, Oats, Tea, Upma']);
+// Edits waiting offline survive closing the app, with what they were based on.
+updated.online = false;
+updated.edit(d => { d.entries = d.entries.filter(e => e.id !== 'u'); });
+mac.edit(d => { d.entries.push(eat('z', 'Soup')); });
+await mac.sync();
+const reopened = await device(updated.stored());
+await reopened.sync(); await mac.sync();
+same('offline edit after reopening', [reopened.names(), mac.names()], ['Dal, Oats, Soup, Tea', 'Dal, Oats, Soup, Tea']);
 
 await settle();
 if (problems.length) { console.log(problems.slice(0, 30).join('\n')); process.exit(1); }

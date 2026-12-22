@@ -30,8 +30,8 @@ All over Tailscale, with `KUBECONFIG=~/.kube/plan-prod.yaml`.
    helm install argocd argo/argo-cd --version 10.20.4 -n argocd --create-namespace \
      -f deploy/bootstrap/argocd-values.yaml --wait
    ```
-2. Give Argo CD read-only access to this private repo with a deploy key. The
-   private half goes straight into the cluster and is never committed:
+2. Give Argo CD read-only access to the repo with a deploy key (the repo is
+   public since 2026-12-17; the SSH address in `apps/` still needs a key). The private half goes straight into the cluster and is never committed:
    ```
    ssh-keygen -t ed25519 -N '' -C argocd-plan-prod -f /tmp/argocd-deploy-key
    gh repo deploy-key add /tmp/argocd-deploy-key.pub --repo upenderbattu/plan-tracker --title argocd-plan-prod
@@ -102,6 +102,11 @@ Healthchecks.io every minute, and Healthchecks alerts the same topic if the ping
 stop (server, Prometheus or Alertmanager down). Set or change both with
 `deploy/scripts/seal-alert-urls.sh` (keep the topic with `NTFY_TOPIC=...`).
 
+GitHub also checks the site from outside about every 10 minutes
+(`.github/workflows/uptime.yml`), because DNS, the firewall or the whole server failing
+can't be seen from inside. A failure emails you; for a push message as well, run
+`gh secret set NTFY_URL` and paste your ntfy address.
+
 Grafana (dashboard "Plan tracker SLOs"): https://grafana.upenderbattu.com, user
 `admin`. Works only from devices on your tailnet (see "Admin UIs" below). Password:
 
@@ -149,7 +154,7 @@ Grafana password (sealed secret `grafana-admin`; change it by re-sealing, not in
 kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d | pbcopy
 ```
 
-If the VM is rebuilt its Tailscale IP changes: update `admin_tailscale_ip` in
+Rebuilding on a new server: [docs/RECOVERY.md](../docs/RECOVERY.md). The Tailscale IP changes then: update `admin_tailscale_ip` in
 `infra/oci/prod/variables.tf` and `externalIPs` in `platform/traefik.yaml`.
 
 ## Tested

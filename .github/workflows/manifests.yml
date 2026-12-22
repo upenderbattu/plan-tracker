@@ -18,8 +18,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install kubeconform
         run: |
-          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
-          sudo mv kubeconform /usr/local/bin/
+          curl -fsSL -o /tmp/kubeconform.tgz https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  /tmp/kubeconform.tgz" | sha256sum -c
+          sudo tar xzf /tmp/kubeconform.tgz -C /usr/local/bin kubeconform
       - name: Validate Kubernetes and CRD manifests
         # Argo CD and cert-manager objects are checked against the community CRD
         # schema catalog; k3s's HelmChartConfig has no published schema.
@@ -48,8 +49,9 @@ jobs:
           git diff --exit-code deploy/monitoring/manifests
       - name: Alert rules pass promtool's checks and unit tests
         run: |
-          curl -sSL https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/prometheus-${PROM_VERSION}.linux-amd64.tar.gz \
-            | tar xz --strip-components=1 prometheus-${PROM_VERSION}.linux-amd64/promtool
+          curl -fsSL -o /tmp/prom.tgz https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/prometheus-${PROM_VERSION}.linux-amd64.tar.gz
+          echo "${PROM_SHA256}  /tmp/prom.tgz" | sha256sum -c
+          tar xzf /tmp/prom.tgz --strip-components=1 prometheus-${PROM_VERSION}.linux-amd64/promtool
           mkdir -p /tmp/rules
           deploy/monitoring/tools/extract-rules.sh deploy/monitoring/manifests/slo-rules.yaml > /tmp/rules/rules.yaml
           cp deploy/monitoring/tools/slo-rules.test.yaml /tmp/rules/
@@ -57,3 +59,4 @@ jobs:
           cd /tmp/rules && "$GITHUB_WORKSPACE/promtool" test rules slo-rules.test.yaml
         env:
           PROM_VERSION: "3.16.0"
+          PROM_SHA256: 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34 # from the release's sha256sums.txt

@@ -106,19 +106,32 @@ func (s *Store) ShareValid(ctx context.Context, token string) (bool, error) {
 	return ok, err
 }
 
-func (s *Store) CreateSession(ctx context.Context, hash []byte, expires time.Time) error {
+// Sessions belong to the coach password they were opened with (passwordID, see
+// App.passwordID): with another password in place they no longer count.
+
+func (s *Store) CreateSession(ctx context.Context, hash, passwordID []byte, expires time.Time) error {
 	// Housekeeping: drop expired sessions whenever someone logs in.
 	if _, err := s.db.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(ctx, `INSERT INTO sessions (token_hash, expires_at) VALUES ($1, $2)`, hash, expires)
+	_, err := s.db.Exec(ctx, `INSERT INTO sessions (token_hash, password_id, expires_at) VALUES ($1, $2, $3)`, hash, passwordID, expires)
 	return err
 }
 
-func (s *Store) SessionValid(ctx context.Context, hash []byte) (bool, error) {
+func (s *Store) SessionValid(ctx context.Context, hash, passwordID []byte) (bool, error) {
 	var ok bool
-	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = $1 AND expires_at > now())`, hash).Scan(&ok)
+	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = $1 AND password_id = $2 AND expires_at > now())`, hash, passwordID).Scan(&ok)
 	return ok, err
+}
+
+// AdoptSessions ties sessions from before migration 006 to the current password,
+// so that release logs nobody out, and drops those of an older password.
+func (s *Store) AdoptSessions(ctx context.Context, passwordID []byte) error {
+	if _, err := s.db.Exec(ctx, `UPDATE sessions SET password_id = $1 WHERE password_id IS NULL`, passwordID); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(ctx, `DELETE FROM sessions WHERE password_id <> $1`, passwordID)
+	return err
 }
 
 func (s *Store) DeleteSession(ctx context.Context, hash []byte) error {

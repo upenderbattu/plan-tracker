@@ -1,0 +1,56 @@
+name: Uptime check
+
+# Looks at the site from outside Oracle Cloud. The monitoring in the cluster
+# can't see DNS, the firewall or the whole server failing, and has a gap whenever
+# the server restarts. GitHub runs schedules late when it is busy (often 5 to 15
+# minutes), so this is the second pair of eyes, not the pager.
+#
+# A failed run emails you (GitHub's default for scheduled workflows). For a push
+# message too, store your ntfy address once: gh secret set NTFY_URL
+# GitHub pauses schedules after 60 days without a commit; release commits count.
+on:
+  schedule:
+    - cron: "7,17,27,37,47,57 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read # result of the previous run, to notify only on a change
+
+concurrency:
+  group: uptime
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HOST: plan.upenderbattu.com
+    steps:
+      - name: App and database answer (3 tries over a minute)
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -sS -o /dev/null -m 10 -w '%{http_code}' "https://$HOST/readyz") || true
+            echo "try $i: $code"
+            [ "$code" = 200 ] && exit 0
+            [ $i = 3 ] || sleep 25
+          done
+          echo "::error::https://$HOST/readyz did not answer 200"
+          exit 1
+      - name: Certificate is valid for 14 more days
+        run: |
+          echo | openssl s_client -connect "$HOST:443" -servername "$HOST" 2>/dev/null |
+            openssl x509 -noout -enddate -checkend 1209600 || { echo "::error::certificate expires within 14 days"; exit 1; }
+      - name: Push message when it goes down or comes back
+        if: always()
+        env:
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+          GH_TOKEN: ${{ github.token }}
+          NOW: ${{ job.status }}
+        run: |
+          [ -n "$NTFY_URL" ] || { echo "NTFY_URL not set, no push message"; exit 0; }
+          before=$(gh run list -R "$GITHUB_REPOSITORY" --workflow uptime.yml --status completed -L 1 --json conclusion -q '.[0].conclusion')
+          if [ "$NOW" = failure ] && [ "$before" != failure ]; then
+            curl -fsS -m 10 -H "Title: $HOST: outside check failed" -H "Priority: urgent" -d "Seen from GitHub, not from the server. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$NTFY_URL" >/dev/null
+          elif [ "$NOW" = success ] && [ "$before" = failure ]; then
+            curl -fsS -m 10 -H "Title: $HOST: outside check passes again" -d "Seen from GitHub." "$NTFY_URL" >/dev/null
+          fi

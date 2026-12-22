@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,22 @@ func TestLimiter(t *testing.T) {
 	}
 }
 
+func TestLimiterForgetsIdleKeys(t *testing.T) {
+	l := newLimiter(2, time.Minute)
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	l.now = func() time.Time { return now }
+	for i := range 500 {
+		l.allow(strconv.Itoa(i))
+	}
+	now = now.Add(59 * time.Second)
+	l.allow("recent")
+	now = now.Add(2 * time.Second)
+	l.allow("new")
+	if len(l.hits) != 2 {
+		t.Fatalf("%d keys kept after the window, want 2 (recent, new)", len(l.hits))
+	}
+}
+
 // ---- integration tests (need TEST_DATABASE_URL) ----
 
 const testPassword = "correct horse battery"
@@ -127,8 +144,8 @@ func setup(t *testing.T) *testEnv {
 	tokenHash := sha256.Sum256([]byte(testMCPToken))
 	app := &App{
 		store: store, coachHash: hash, tz: tz, staticDir: dir,
-		limiter: newLimiter(5, time.Minute),
-		plan:    plan, mcpTokenHash: tokenHash[:], mcpLimiter: newLimiter(120, time.Minute),
+		limiter: newLimiter(5, time.Minute), teamLimiter: newLimiter(5, time.Minute),
+		plan: plan, mcpTokenHash: tokenHash[:], mcpLimiter: newLimiter(120, time.Minute),
 		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		// 03:30 UTC on Dec 4 is still Dec 3 in New York.
 		now: func() time.Time { return time.Date(2026, 12, 4, 3, 30, 0, 0, time.UTC) },
@@ -197,6 +214,34 @@ func TestLoginLogout(t *testing.T) {
 	}
 	if code := e.do("GET", "/api/me", "", nil); code != 401 {
 		t.Fatalf("me after logout = %d, want 401", code)
+	}
+}
+
+// Changing the coach password ends every session opened with the old one, and
+// the release that introduced this logs nobody out.
+func TestPasswordChangeEndsSessions(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.login()
+	if _, err := e.app.store.db.Exec(ctx, `UPDATE sessions SET password_id = NULL`); err != nil { // as before migration 006
+		t.Fatal(err)
+	}
+	if err := e.app.store.AdoptSessions(ctx, e.app.passwordID()); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.do("GET", "/api/me", "", nil); code != 200 {
+		t.Fatalf("session from before the update = %d, want 200", code)
+	}
+	e.app.coachHash, _ = bcrypt.GenerateFromPassword([]byte("another long password"), bcrypt.MinCost)
+	if code := e.do("GET", "/api/me", "", nil); code != 401 {
+		t.Fatalf("after a password change = %d, want 401", code)
+	}
+	if err := e.app.store.AdoptSessions(ctx, e.app.passwordID()); err != nil { // the restart
+		t.Fatal(err)
+	}
+	var left int
+	if err := e.app.store.db.QueryRow(ctx, `SELECT count(*) FROM sessions`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("%d old sessions left (%v), want 0", left, err)
 	}
 }
 
@@ -344,6 +389,9 @@ func TestHealthAndHeaders(t *testing.T) {
 	res.Body.Close()
 	if string(body) != "trainee page" {
 		t.Fatalf("trainee page = %q", body)
+	}
+	if got := res.Header.Get("Strict-Transport-Security"); got != "" {
+		t.Errorf("HSTS over plain HTTP = %q, want none", got)
 	}
 	for h, want := range map[string]string{"Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"} {
 		if got := res.Header.Get(h); got != want {

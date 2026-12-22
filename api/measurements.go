@@ -79,10 +79,10 @@ func trimFloat(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 
 // ---- store ----
 
-func (s *Store) ListMeasurements(ctx context.Context, traineeID int64) ([]Measurement, error) {
+func (s *Store) ListMeasurements(ctx context.Context, traineeID int64, limit int) ([]Measurement, error) {
 	rows, err := s.db.Query(ctx, `SELECT to_char(day, 'YYYY-MM-DD'), weight_kg::float8, chest_cm::float8, waist_cm::float8,
 		hips_cm::float8, arm_cm::float8, thigh_cm::float8, entered_by, updated_at
-		FROM measurements WHERE trainee_id = $1 ORDER BY day DESC LIMIT $2`, traineeID, maxMeasurements)
+		FROM measurements WHERE trainee_id = $1 ORDER BY day DESC LIMIT $2`, traineeID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +170,7 @@ func (a *App) removeMeasurement(w http.ResponseWriter, r *http.Request, traineeI
 }
 
 func (a *App) respondMeasurements(w http.ResponseWriter, r *http.Request, traineeID int64) {
-	list, err := a.store.ListMeasurements(r.Context(), traineeID)
+	list, err := a.store.ListMeasurements(r.Context(), traineeID, maxMeasurements)
 	if err != nil {
 		a.serverError(w, r, err)
 		return

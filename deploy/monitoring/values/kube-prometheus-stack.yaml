@@ -28,6 +28,11 @@ prometheus:
     scrapeConfigSelectorNilUsesHelmValues: false
     retention: 31d # the SLO window is 30 days
     retentionSize: 15GB
+    # Merge blocks up to 18 h, not 54 h. Every 54 h the big merge kept the VM's
+    # one disk busy for 2 minutes (writes 2 ms -> 465 ms); on 2026-12-21 05:00
+    # UTC the Kubernetes API stalled on it and three controllers restarted.
+    additionalArgs:
+      - {name: storage.tsdb.max-block-duration, value: 1d}
     storageSpec:
       volumeClaimTemplate:
         spec:

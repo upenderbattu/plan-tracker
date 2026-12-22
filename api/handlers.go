@@ -21,7 +21,8 @@ type App struct {
 	secureCookie bool
 	trustProxy   bool
 	staticDir    string
-	limiter      *limiter
+	limiter      *limiter // coach logins and bad connector tokens, per IP
+	teamLimiter  *limiter // trainee logins and invites, per IP: they never use up the coach's attempts
 	log          *slog.Logger
 	now          func() time.Time
 	plan         *Plan       // site/plan.json, for the Claude connector
@@ -55,6 +56,8 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/trainees", a.coach(a.createTrainee))
 	mux.HandleFunc("PATCH /api/trainees/{id}", a.coach(a.patchTrainee))
 	mux.HandleFunc("POST /api/trainees/{id}/invite", a.coach(a.reinvite))
+	mux.HandleFunc("DELETE /api/trainees/{id}", a.coach(a.deleteTrainee))
+	mux.HandleFunc("GET /api/trainees/{id}/export", a.coach(a.exportTrainee))
 	mux.HandleFunc("GET /api/done", a.coach(a.coachDone))
 	mux.HandleFunc("GET /api/trainees/{id}/measurements", a.coach(a.coachMeasurements))
 	mux.HandleFunc("PUT /api/trainees/{id}/measurements/{date}", a.coach(a.coachPutMeasurement))
@@ -95,7 +98,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /t/invite/{token}", a.traineeAppPage)
 
 	mux.Handle("GET /", a.static())
-	return a.instrument(securityHeaders(mux))
+	return a.instrument(a.securityHeaders(mux))
 }
 
 func (a *App) readyz(w http.ResponseWriter, r *http.Request) {
@@ -290,11 +293,16 @@ func (a *App) static() http.Handler {
 	})
 }
 
-func securityHeaders(next http.Handler) http.Handler {
+func (a *App) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
+		// Browsers then use HTTPS only, even for a typed http:// address. Not
+		// sent when running locally over plain HTTP.
+		if a.secureCookie {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		// no-referrer keeps the trainee token out of Referer headers.
 		h.Set("Referrer-Policy", "no-referrer")
 		// Scripts only from our own files, never inline: an injected <script> or

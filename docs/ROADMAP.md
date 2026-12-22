@@ -10,7 +10,7 @@ Written 2026-12-03 after step 2. Each step lists what gets built, what "done" me
 | 2. Go API + Postgres, Coach tab, trainee link, CI (tests, Trivy, multi-arch image to GHCR) | Done, runs locally with `docker compose up`; not deployed yet |
 | 3. Platform on Oracle Cloud (k3s, Terraform, Argo CD, CloudNativePG, TLS) | Done 2026-12-04 (3a to 3e: `plan-prod` with k3s, Tailscale-only admin; Argo CD app of apps, cert-manager, Sealed Secrets; CNPG Postgres 17 with Barman Cloud Plugin backups to OCI, restore drill passed in 85 s; the app live at https://plan.upenderbattu.com with a Let's Encrypt certificate; 3e release pipeline live: scanned-by-digest images released by CI, rolled back by git revert). Phone data moved and the Netlify deploy retired the same day. Step 3 done |
 | 4. Observability and SLOs | Done 2026-12-07: Prometheus, Grafana SLO dashboard, Loki, availability and latency SLOs with tested burn-rate alerts to ntfy, Healthchecks.io dead man's switch; app-down drill paged in ~3.5 min |
-| 5. Diet sync through the API | Done 2026-12-07: offline-first sync through POST /api/sync, last write wins per day; phone and Mac confirmed |
+| 5. Diet sync through the API | Done 2026-12-07: offline-first sync through POST /api/sync, phone and Mac confirmed; days edited on two devices are merged since 2026-12-22 |
 | 6. Chaos, incidents, postmortems | First 3 drills done 2026-12-07 (pod crash, bad image, NetworkPolicy), each with a postmortem and a fix or alert; still to do: Postgres disk full, TLS expiry, VM reboot, and the full VM rebuild |
 | 7. AI: Claude connector for the diet plan; coach assistant (Claude API) | 7a (Claude connector) done 2026-12-07: "no non-veg today" from the Claude app changed the Plan tab; 7b (workout drafts) not started |
 | Ops agent skills | Built inside steps 3c, 3e, 4 and 6 (see below) |
@@ -64,7 +64,7 @@ Goal: the app and API live at `https://plan.upenderbattu.com`, deployed by Argo 
 ### 3b. Cluster add-ons via GitOps (1 session)
 
 - Install Argo CD with Helm, then everything else as Argo CD Applications ("app of apps") from `deploy/` in this repo: cert-manager + Let's Encrypt issuer, Sealed Secrets, CloudNativePG operator. k3s already ships Traefik (ingress) and a NetworkPolicy controller.
-- Argo CD reads this private repo with a read-only deploy key.
+- Argo CD reads the repo (private then, public since 2026-12-17) with a read-only deploy key.
 - **Done when:** Argo CD shows all apps Healthy/Synced, and a test certificate is issued (staging issuer first, to avoid Let's Encrypt rate limits).
 - **Interview topics:** GitOps (pull vs push), drift detection, operators/CRDs, cert-manager and ACME challenges.
 
@@ -81,7 +81,7 @@ Goal: the app and API live at `https://plan.upenderbattu.com`, deployed by Argo 
 
 - Review issues 1 and 2 and the login in front of the diet pages were done early (2026-12-04). Remaining here: Traefik's `externalTrafficPolicy: Local` (see issue 1).
 - Helm chart `deploy/charts/plan-tracker`: Deployment (2 replicas, rolling update with maxUnavailable 0), readiness/liveness probes, CPU/memory requests and limits, `securityContext` (non-root, read-only root filesystem, all capabilities dropped), PodDisruptionBudget, Service, Ingress with TLS, NetworkPolicy (only Traefik may reach the app; only the app may reach Postgres).
-- Secrets as SealedSecrets: `COACH_PASSWORD_HASH`, the GHCR pull secret (the image stays private because the app contains your plan).
+- Secrets as SealedSecrets: `COACH_PASSWORD_HASH`, the GHCR pull secret (the image on GHCR is private; the repo itself is public since 2026-12-17).
 - **Login in front of the diet pages:** done 2026-12-04 in the API (everything except the login and trainee pages needs the coach session). Keep the tracker unlinked from the portfolio.
 - Production settings: `COOKIE_SECURE=true` (HTTPS only), `TRUST_PROXY=true` (behind Traefik), `APP_TZ=America/New_York`.
 - **You do:** choose the real coach password (I never see it: you run `hash-password` and seal the hash yourself).
@@ -100,7 +100,7 @@ Goal: the app and API live at `https://plan.upenderbattu.com`, deployed by Argo 
 | Rollback drill | `git revert` of the release commit: old image running ~10 s after push (with an Argo refresh); reverting the revert restored the release |
 | Requests lost during a rollout | before: 12 of 199 failed (pods stopped listening before Traefik removed them). Fix: `preStop` sleep 5 s. After: 0 of 598 over 3 runs (one earlier run right after the change still lost 7; re-measure in step 4 with Traefik metrics) |
 
-Also added: `helm lint` + kubeconform on the rendered chart in Manifests CI, Dependabot (Go modules, Dockerfile, Actions; weekly, grouped), skills `release-check` and `restore-drill` in `.claude/skills/`. Release commits are made with `GITHUB_TOKEN`, so they don't start other workflows (no loop; Manifests CI doesn't run on them, which is fine as they only change the tag and digest). Branch protection needs GitHub Pro on a private repo, so `main` is unprotected; noted as a known gap.
+Also added: `helm lint` + kubeconform on the rendered chart in Manifests CI, Dependabot (Go modules, Dockerfile, Actions; weekly, grouped), skills `release-check` and `restore-drill` in `.claude/skills/`. Release commits are made with `GITHUB_TOKEN`, so they don't start other workflows (no loop; Manifests CI doesn't run on them, which is fine as they only change the tag and digest). Since 2026-12-22 a ruleset blocks force pushes to `main` and deleting it (CI still pushes release commits directly).
 
 - Fix review issues 5 and 6: scan the pushed multi-arch image and deploy it by digest.
 - Skill `release-check` (see Ops agent skills).
@@ -124,7 +124,7 @@ Also added: `helm lint` + kubeconform on the rendered chart in Manifests CI, Dep
 
 Lessons worth telling: right after adding the 0.3 s bucket the latency SLI read 55% "slow", because old pods' requests had no such bucket; the rule now divides only by series that have it (with a promtool test). A seal script now refuses short ntfy topics, after a guessable example topic nearly got sealed.
 
-Not done: an outside probe of the URL itself (Healthchecks covers "the whole server is down", not "DNS or the Oracle security list broke while the VM is fine"); Grafana is reachable only by port-forward. Re-measure the dropped-requests-during-rollout numbers with Traefik metrics (3e).
+Since 2026-12-22 GitHub Actions also checks the URL from outside (uptime.yml), which Healthchecks can't: DNS or the Oracle security list breaking while the VM is fine. Not done: re-measure the dropped-requests-during-rollout numbers with Traefik metrics (3e).
 
 - kube-prometheus-stack (Prometheus, Alertmanager, Grafana) and Loki for logs, all through Argo CD. The VM has room (24 GB).
 - A ServiceMonitor scrapes the app's metrics port (already built: requests and latency by route).
@@ -141,7 +141,7 @@ Not done: an outside probe of the URL itself (Healthchecks covers "the whole ser
 
 Tested locally with two "devices" (localhost and 127.0.0.1, separate storage): first upload of existing days, a meal logged on one shows on the other, both edited while the server was down (one reloaded offline and kept its changes), the newer edit won on both, re-download restores everything. Go tests cover conflicts, idempotent pushes, clamping, validation and paging.
 
-Known limits, worth saying in interviews: conflicts are per day, so two devices editing the same day offline keep only the newer edit; a device with a wrong clock can lose (or, up to the server's time, win) such conflicts. Health data now sits in Postgres and its nightly backups in your private Oracle bucket (encrypted at rest by Oracle, not by us).
+**Merging, 2026-12-22:** the first version kept only the newer edit when two devices changed the same day offline. Now a pushed day names the revision it was edited from; if the stored day moved on, the server refuses it and returns the stored one, and the app does a three-way merge (food entries by id, supplements and notes one by one) and pushes the result. Known limits, worth saying in interviews: the same field changed on both devices still goes to the newer edit, by the devices' clocks; plan changes and settings are last write wins. Health data now sits in Postgres and its nightly backups in your private Oracle bucket (encrypted at rest by Oracle, not by us).
 
 - API: your days, entries and settings stored per day (`days(date, data jsonb, updated_at)`), behind your coach login.
 - App: keep working offline; queue changes and sync when online; last write wins per day, by `updated_at`.
@@ -152,7 +152,7 @@ Known limits, worth saying in interviews: conflicts are per day, so two devices 
 ## Step 6: chaos, incidents and postmortems (ongoing)
 
 - Planned failures, one at a time: kill the app pod, fill Postgres's disk, expire the TLS certificate, break NetworkPolicy, ship a bad image, reboot the VM.
-- The big one: **destroy the VM and rebuild everything** from Terraform, Argo CD and the database backup, timing it. This proves the "about an hour" recovery claim.
+- The big one: **destroy the VM and rebuild everything** from Terraform, Argo CD and the database backup, timing it. This proves the "about an hour" recovery claim. Steps: docs/RECOVERY.md (written 2026-12-22, not run yet).
 - For each: did the alert fire, did your sre-agent-lab triage agent find the cause, how long to recover. Write a one-page postmortem (timeline, impact, root cause, what changes).
 - Skills `chaos-drill` and `postmortem` (see Ops agent skills).
 - **Done when:** three postmortems written; each led to a fix, an alert or a runbook.
@@ -246,7 +246,7 @@ Rules: read-only by default; anything that changes the cluster asks you first; n
 
 ## Risks to know about
 
-- **Single VM, single Postgres:** a VM failure means downtime until it is rebuilt. Terraform plus tested backups make that a rebuild of about an hour, not a loss of data. That trade-off is fine for 4 users, and worth saying out loud in interviews.
+- **Single VM, single Postgres:** a VM failure means downtime until it is rebuilt. Terraform plus tested backups should make that a rebuild of about an hour (not timed yet, see docs/RECOVERY.md), not a loss of data. That trade-off is fine for 4 users, and worth saying out loud in interviews.
 - **Oracle may reclaim idle Always Free instances.** As I understand their policy, a free instance can be reclaimed when its CPU, network and memory use all stay low (around 20%) for a week, and a 4-user app on a 24 GB VM may well sit below that. The usual fix is upgrading the account to Pay As You Go: Always Free resources stay $0 and the reclaim rule no longer applies, with the $1 budget alert catching anything paid. I'll check Oracle's current wording before we rely on it.
 - **Free-tier limits change.** The 4 OCPU / 24 GB Arm allowance is what I last knew; we confirm it in the console before writing Terraform.
 - **Your phone's data lives per web address.** Every move of the app (Netlify to your domain) needs an export and import until step 5's sync exists.

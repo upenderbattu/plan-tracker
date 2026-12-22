@@ -5,7 +5,7 @@ image:
   tag: ""
   digest: "" # sha256:..., the multi-arch index digest that was scanned
   pullPolicy: IfNotPresent
-  # The image is private: it contains your plan. Secret made by deploy/scripts/seal-ghcr-pull.sh.
+  # The image on GHCR is private (the repo is public). Secret made by deploy/scripts/seal-ghcr-pull.sh.
   pullSecret: ghcr-pull
 
 replicas: 2

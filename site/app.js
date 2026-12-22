@@ -47,8 +47,9 @@ let S = load();
 /* ---------- sync with your server (step 5) ---------- */
 // This device stays the working copy and keeps working offline. Every save()
 // marks the days that changed as "dirty" with the edit time; sync() sends those
-// and brings back whatever other devices changed (api/sync.go). Per day, the
-// newer edit wins. Sync state lives next to the data, under its own key.
+// and brings back whatever other devices changed (api/sync.go). A day edited on
+// two devices is merged here (mergeDay), so neither loses what it logged. Sync
+// state lives next to the data, under its own key.
 const SYNC_KEY = 'plan_tracker_sync_v1';
 const OLD = 1; // first upload from a device: marked ancient, so it never overwrites the server's copy of a day
 function hash(str) {
@@ -57,11 +58,14 @@ function hash(str) {
   return (h >>> 0).toString(36) + '.' + str.length.toString(36);
 }
 const hashOf = v => hash(JSON.stringify(v));
-function freshSync() { return {cursor:0, dirty:{}, hashes:{}, pdirty:{}, phashes:{}, sdirty:0, shash:hashOf(S.settings), last:0, status:'idle'}; }
+// revs[d]: the server's revision of a day this device last saw. base[d]: for an
+// edited day, that revision and its content before the edit. tried[d]: hashes
+// of what was sent since, to recognise it when the answer to a push got lost.
+function freshSync() { return {cursor:0, dirty:{}, hashes:{}, revs:{}, base:{}, tried:{}, pdirty:{}, phashes:{}, sdirty:0, shash:hashOf(S.settings), last:0, status:'idle'}; }
 function loadSync() {
   try {
     const o = JSON.parse(localStorage.getItem(SYNC_KEY));
-    if (o && typeof o.cursor === 'number' && o.dirty && o.hashes) { o.pdirty = o.pdirty || {}; o.phashes = o.phashes || {}; return o; }
+    if (o && typeof o.cursor === 'number' && o.dirty && o.hashes) { o.pdirty = o.pdirty || {}; o.phashes = o.phashes || {}; o.revs = o.revs || {}; o.base = o.base || {}; o.tried = o.tried || {}; return o; }
   } catch (e) { /* fall through */ }
   const o = freshSync(); // first run on this device: everything here goes up, marked old
   for (const d in S.days) { o.dirty[d] = OLD; o.hashes[d] = hashOf(S.days[d]); }
@@ -69,12 +73,17 @@ function loadSync() {
   return o;
 }
 let Y = loadSync();
+// The synced content of each day, as text; it becomes base[d] when the day is edited.
+let shadow = {};
+for (const d in S.days) if (!Y.dirty[d] && Y.hashes[d] === hashOf(S.days[d])) shadow[d] = JSON.stringify(S.days[d]);
 function saveSync() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(Y)); } catch (e) { storageOK = false; } }
 function markDirty() {
   const now = Date.now();
   for (const d in S.days) {
     const h = hashOf(S.days[d]);
-    if (Y.hashes[d] !== h) { Y.hashes[d] = h; Y.dirty[d] = now; }
+    if (Y.hashes[d] === h) continue;
+    if (!Y.dirty[d]) Y.base[d] = {rev:Y.revs[d] || 0, data:shadow[d] ? JSON.parse(shadow[d]) : null};
+    Y.hashes[d] = h; Y.dirty[d] = now;
   }
   for (const d in S.plan) for (const m in S.plan[d]) {
     const k = d + '|' + m, h = hashOf(S.plan[d][m]);
@@ -91,6 +100,56 @@ const pending = () => Object.keys(Y.dirty).length + Object.keys(Y.pdirty).length
 const planChange = (d, m) => S.plan[d] && S.plan[d][m];
 const changedMeal = (d, m) => { const c = planChange(d, m); return c && c.items && c.items.length ? c : null; };
 
+// JSON with sorted keys: Postgres stores keys in its own order.
+const canon = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(q => [q, x[q]])) : x);
+// Three-way merge of one value: a side that did not change it since `base`
+// gives way to the side that did; if both did, the newer edit wins.
+function merge3(base, mine, theirs, mineNewer) {
+  const b = canon(base), m = canon(mine), t = canon(theirs);
+  return m === t || m === b ? theirs : t === b ? mine : mineNewer ? mine : theirs;
+}
+function mergeMap(base, mine, theirs, mineNewer) {
+  const out = {};
+  for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+    const v = merge3(base[k], mine[k], theirs[k], mineNewer);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+// Merges a day edited here and on another device. Food entries merge one by one
+// (by id), so do supplements and marks; other fields as a whole. The same food
+// added on both devices (the same meal ticked twice) counts once.
+function mergeDay(base, mine, theirs, mineNewer) {
+  const b = base || {}, byId = day => Object.fromEntries((day.entries || []).map(e => ['e' + (e.id || canon(e)), e]));
+  const out = mergeMap(b, mine, theirs, mineNewer), eb = byId(b), em = byId(mine), et = byId(theirs);
+  const food = e => canon({...e, id:0});
+  const added = Object.keys(et).filter(k => !eb[k] && !em[k]).map(k => food(et[k]));
+  for (const k of Object.keys(em)) {
+    const i = eb[k] || et[k] ? -1 : added.indexOf(food(em[k]));
+    if (i >= 0) { added.splice(i, 1); delete em[k]; }
+  }
+  out.entries = Object.values(mergeMap(eb, em, et, mineNewer));
+  for (const k of ['supps', 'marks']) if (mine[k] || theirs[k]) out[k] = mergeMap(b[k] || {}, mine[k] || {}, theirs[k] || {}, mineNewer);
+  return out;
+}
+// Takes in the server's copy of one day. Returns true if the day shown changed.
+function takeDay(d, sentAt) {
+  const k = d.date, mine = Y.dirty[k], base = Y.base[k], local = S.days[k], at = Date.parse(d.updatedAt);
+  let next = d.data;
+  if (mine && local && base) {
+    const landed = (Y.tried[k] || []).includes(hash(canon(d.data))); // this is our own push, so only edits made since then are new
+    next = mergeDay(landed ? d.data : base.data, local, d.data, mine > at);
+  } else if (mine && mine !== sentAt && mine > at) return false; // no base (first upload, import): the newer edit wins
+  const clean = canon(next) === canon(d.data), diff = canon(next) !== canon(local);
+  if (diff) S.days[k] = next;
+  Y.hashes[k] = hashOf(S.days[k]);
+  Y.revs[k] = d.rev || 0;
+  shadow[k] = JSON.stringify(d.data);
+  if (clean) { delete Y.dirty[k]; delete Y.base[k]; delete Y.tried[k]; }
+  else { Y.base[k] = {rev:d.rev || 0, data:d.data}; Y.tried[k] = []; }
+  return diff;
+}
+
 let syncing = false, syncAgain = false, syncTimer = null;
 function scheduleSync(ms) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, ms); }
 async function sync() {
@@ -101,7 +160,7 @@ async function sync() {
   try {
     for (let round = 0; round < 25; round++) {
       const dates = Object.keys(Y.dirty).filter(d => S.days[d]).slice(0, 200);
-      for (const d of Object.keys(Y.dirty)) if (!S.days[d]) delete Y.dirty[d];
+      for (const d of Object.keys(Y.dirty)) if (!S.days[d]) { delete Y.dirty[d]; delete Y.base[d]; delete Y.tried[d]; }
       const sent = {}; for (const d of dates) sent[d] = Y.dirty[d];
       const keys = Object.keys(Y.pdirty).filter(k => planChange(...k.split('|'))).slice(0, 100);
       for (const k of Object.keys(Y.pdirty)) if (!planChange(...k.split('|'))) delete Y.pdirty[k];
@@ -109,20 +168,19 @@ async function sync() {
       const ssent = Y.sdirty;
       const body = {
         cursor: Y.cursor,
-        days: dates.map(d => ({date:d, data:S.days[d], updatedAt:new Date(sent[d]).toISOString()})),
+        days: dates.map(d => ({date:d, data:S.days[d], updatedAt:new Date(sent[d]).toISOString(), ...(Y.base[d] ? {base:Y.base[d].rev} : {})})),
         changes: keys.map(k => { const [d, m] = k.split('|'); return {date:d, meal:m, data:S.plan[d][m], updatedAt:new Date(psent[k]).toISOString()}; }),
         settings: ssent ? {data:S.settings, updatedAt:new Date(ssent).toISOString()} : null,
       };
+      for (const d of dates) Y.tried[d] = (Y.tried[d] || []).concat(hash(canon(S.days[d]))).slice(-20);
+      saveSync();
       const r = await api('POST', '/api/sync', body);
       if (r.status === 401) { Y.status = 'login'; break; }
       if (!r.ok || !r.data) { Y.status = 'error'; break; }
+      let merged = false; // a day merged with another device's edits goes up in the next round
       for (const d of r.data.days) {
-        const mine = Y.dirty[d.date];
-        // Edited here since we sent it (or not sent yet) and newer than the server's: keep ours, it goes next.
-        if (mine && mine !== sent[d.date] && mine > Date.parse(d.updatedAt)) continue;
-        const h = hashOf(d.data);
-        if (Y.hashes[d.date] !== h) { S.days[d.date] = d.data; Y.hashes[d.date] = h; changed = true; }
-        delete Y.dirty[d.date];
+        if (takeDay(d, sent[d.date])) changed = true;
+        if (d.date in sent && Y.dirty[d.date]) merged = true;
       }
       for (const c of r.data.changes || []) {
         const k = c.date + '|' + c.meal, mine = Y.pdirty[k];
@@ -140,7 +198,7 @@ async function sync() {
       Y.cursor = r.data.cursor; Y.last = Date.now(); Y.status = 'ok';
       if (changed) persist();
       saveSync();
-      if (!r.data.more && !Object.keys(Y.dirty).some(d => S.days[d] && !(d in sent)) &&
+      if (!r.data.more && !merged && !Object.keys(Y.dirty).some(d => S.days[d] && !(d in sent)) &&
         !Object.keys(Y.pdirty).some(k => !(k in psent))) break;
     }
   } catch (e) {
@@ -879,7 +937,7 @@ const coach = {status:'unknown', workouts:{}, share:null, editing:null, msg:'', 
   week:null, draft:{}, saving:false, mflag:'off', meas:null};   // meas: {id, name, list, edit} while a trainee's measurements are open   // week: Monday (YYYY-MM-DD) of the week being planned; draft: typed text by input id
 const COACH_ACTS = new Set(['wretry', 'wlogin', 'wlogout', 'wedit', 'wcancel', 'wcopy', 'wsave', 'wdel', 'wsharecopy', 'wsharerotate',
   'wflag', 'wtadd', 'wtinvite', 'wtpilot', 'wtdisable', 'wtcopy', 'wtclose', 'wkopen', 'wkweek', 'wksave', 'wkclose',
-  'wmflag', 'wmopen', 'wmclose', 'wmsave', 'wmedit', 'wmdel']);
+  'wmflag', 'wmopen', 'wmclose', 'wmsave', 'wmedit', 'wmdel', 'wtexport', 'wtdelete']);
 
 async function api(method, path, body) {
   const opt = {method, headers:{}, credentials:'same-origin'};
@@ -976,7 +1034,9 @@ function viewTrainees() {
       <button class="chip${t.pilot ? ' primary' : ''}" data-act="wtpilot" data-id="${t.id}" aria-pressed="${t.pilot}">Pilot${t.pilot ? ' ✓' : ''}</button></div>
       <div class="row" style="margin-top:6px">${t.disabled ? '' : `<button class="grow small" data-act="wtinvite" data-id="${t.id}">${t.username ? 'Reset password' : 'New invite link'}</button>`}
       <button class="grow small" data-act="wmopen" data-id="${t.id}">Measurements</button>
-      <button class="grow small" data-act="wtdisable" data-id="${t.id}"${t.disabled ? '' : ' style="color:var(--bad)"'}>${t.disabled ? 'Enable' : 'Disable'}</button></div></div>`;
+      <button class="grow small" data-act="wtdisable" data-id="${t.id}"${t.disabled ? '' : ' style="color:var(--bad)"'}>${t.disabled ? 'Enable' : 'Disable'}</button></div>
+      <div class="row" style="margin-top:6px"><button class="grow small" data-act="wtexport" data-id="${t.id}">Export data</button>
+      ${t.disabled ? `<button class="grow small" style="color:var(--bad)" data-act="wtdelete" data-id="${t.id}">Delete for good</button>` : ''}</div></div>`;
   }
   return h + `</div>` + (coach.meas ? viewCoachMeasurements() : '');
 }
@@ -1153,6 +1213,18 @@ async function coachAction(act, id) {
     if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not save.'; return render(); }
     Object.assign(t, r.data); return render();
   }
+  if (act === 'wtexport' || act === 'wtdelete') {
+    const t = coach.trainees.find(x => String(x.id) === id);
+    if (!t) return;
+    if (act === 'wtdelete' && !confirm(`Delete ${t.name} for good? Their login, done marks, notes and measurements are removed and cannot be brought back. Export first if you want a copy.`)) return;
+    const r = await api(act === 'wtexport' ? 'GET' : 'DELETE', `/api/trainees/${id}` + (act === 'wtexport' ? '/export' : ''));
+    if (r.status === 401) { coach.status = 'login'; return render(); }
+    if (!r.ok) { coach.msg = (r.data && r.data.error) || 'That did not work. Try again.'; return render(); }
+    if (act === 'wtexport') { saveFile(r.data, 'trainee-' + (t.username || t.id) + '-' + today() + '.json'); return render(); }
+    if (coach.meas && String(coach.meas.id) === id) coach.meas = null;
+    await coachLoad();
+    coach.msg = `${t.name} was deleted.`; return render();
+  }
   if (act === 'wtcopy') {
     try { await navigator.clipboard.writeText($('#t-link').value); coach.msg = 'Link copied.'; }
     catch (e) { $('#t-link').select(); coach.msg = 'Select the link and copy it.'; }
@@ -1262,6 +1334,12 @@ function render() {
 }
 
 /* ---------- actions ---------- */
+function saveFile(data, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'})); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
 function addFoods(ids, mealName, src) {
   edit(ui.date, day => {
     for (const id of ids) {
@@ -1332,11 +1410,7 @@ function onClick(ev) {
   }
   else if (act === 'export') {
     S.lastExport = Date.now(); save();
-    const blob = new Blob([JSON.stringify(S, null, 2)], {type:'application/json'});
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = 'plan-tracker-backup-' + today() + '.json';
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    saveFile(S, 'plan-tracker-backup-' + today() + '.json');
     render();
   }
   else if (act === 'import') $('#import-file').click();
@@ -1344,7 +1418,7 @@ function onClick(ev) {
   else if (act === 'redownload') {
     const n = pending();
     if (!confirm('Replace the data on this device with the copy on your server?' + (n ? ` ${n} change${n === 1 ? '' : 's'} not synced yet will be lost.` : ''))) return;
-    S = fresh(); persist(); Y = freshSync(); saveSync(); render(); sync();
+    S = fresh(); persist(); Y = freshSync(); shadow = {}; saveSync(); render(); sync();
   }
 }
 
@@ -1377,7 +1451,9 @@ function onChange(ev) {
         if (!o || typeof o.days !== 'object') throw new Error('bad file');
         if (!confirm('Replace the data on this device with the backup? Its days also replace those on your server.')) return;
         S = {settings:{...DEFAULTS, ...(o.settings || {})}, days:o.days, plan:o.plan || {}, lastExport:o.lastExport || null};
-        save(); render();
+        save();
+        for (const d in S.days) delete Y.base[d]; // a backup replaces the server's days, it is not merged with them
+        saveSync(); render();
       } catch (e) { alert('That file is not a valid backup.'); }
     };
     rd.readAsText(el.files[0]);
@@ -1413,5 +1489,5 @@ scheduleSync(300);
 if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-window.__tracker = {S: () => S, Y: () => Y, sync, save, F, MEALS, analysis, totals, planItems, itemDone, ui, rebalance}; // for tests
+window.__tracker = {S: () => S, Y: () => Y, sync, save, F, MEALS, analysis, totals, planItems, itemDone, ui, rebalance, mergeDay}; // for tests
 })();

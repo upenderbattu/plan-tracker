@@ -46,5 +46,8 @@ else
   bad "certificate expires within 14 days ($end)"
 fi
 
+# Not part of the release, but nothing else would remind you.
+keys=$("$(dirname "$0")/sealing-keys.sh" status 2>/dev/null) || echo "NOTE  sealing keys: ${keys:-status unknown}"
+
 [ $fail = 0 ] && echo "RELEASE OK" || echo "RELEASE NOT OK"
 exit $fail

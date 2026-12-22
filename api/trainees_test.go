@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/cookiejar"
 	"strconv"
@@ -168,7 +169,7 @@ func TestTraineeCannotActAsCoach(t *testing.T) {
 
 func TestTraineeInviteLoginAndReset(t *testing.T) {
 	e := setup(t)
-	e.app.limiter = newLimiter(100, time.Minute) // this test makes many login attempts on purpose
+	e.app.teamLimiter = newLimiter(100, time.Minute) // this test makes many login attempts on purpose
 	e.login()
 	e.setFlag("on")
 	ravi := e.invite("Ravi")
@@ -343,5 +344,77 @@ func TestPilotHidesOthers(t *testing.T) {
 	}
 	if code := rb.do("GET", "/api/t/today", "", nil); code != 403 {
 		t.Fatalf("non-pilot during pilot = %d, want 403", code)
+	}
+}
+
+// Trainees on the coach's network can't use up the coach's login attempts.
+func TestTraineeLoginsDontLockOutCoach(t *testing.T) {
+	e := setup(t)
+	for range 5 {
+		e.do("POST", "/api/t/login", `{"username":"ravi","password":"wrong password"}`, nil)
+	}
+	if code := e.do("POST", "/api/t/login", `{"username":"ravi","password":"wrong password"}`, nil); code != 429 {
+		t.Fatalf("6th trainee attempt = %d, want 429", code)
+	}
+	e.login()
+}
+
+func TestTraineeExportAndDelete(t *testing.T) {
+	e := setup(t)
+	e.login()
+	e.setFlag("on")
+	today := "2026-12-03"
+	e.do("PUT", "/api/workouts/"+today, `{"title":"Legs","body":"squat"}`, nil)
+	ravi, sam := e.invite("Ravi"), e.invite("Sam")
+	rb, _ := e.accept(ravi, "ravi", "a long password")
+	sb, _ := e.accept(sam, "sam", "a long password")
+	for _, b := range []*testEnv{rb, sb} {
+		if code := b.do("PUT", "/api/t/done/"+today, `{"done":true,"note":"good"}`, nil); code != 200 {
+			t.Fatalf("done = %d", code)
+		}
+	}
+	path := "/api/trainees/" + itoa(ravi.Trainee.ID)
+	if code := e.do("PUT", path+"/measurements/"+today, `{"weightKg":70.5}`, nil); code != 200 {
+		t.Fatalf("measurement = %d", code)
+	}
+
+	// Coach only: not a trainee, not a stranger.
+	for _, b := range []*testEnv{rb, e.newBrowser()} {
+		if c1, c2 := b.do("GET", path+"/export", "", nil), b.do("DELETE", path, "", nil); c1 != 401 || c2 != 401 {
+			t.Fatalf("export, delete without coach login = %d, %d, want 401", c1, c2)
+		}
+	}
+
+	raw := rawGet(t, e, path+"/export")
+	for _, want := range []string{`"name":"Ravi"`, `"note":"good"`, `"weightKg":70.5`} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("export lacks %s: %s", want, raw)
+		}
+	}
+	if strings.Contains(raw, "Sam") || strings.Contains(raw, "$2a$") {
+		t.Errorf("export holds someone else's data or a password hash: %s", raw)
+	}
+
+	if code := e.do("DELETE", path, "", nil); code != 409 {
+		t.Fatalf("delete an enabled trainee = %d, want 409", code)
+	}
+	e.do("PATCH", path, `{"disabled":true}`, nil)
+	if code := e.do("DELETE", path, "", nil); code != 204 {
+		t.Fatalf("delete = %d, want 204", code)
+	}
+	if code := e.do("DELETE", path, "", nil); code != 404 {
+		t.Fatalf("delete again = %d, want 404", code)
+	}
+	if code := e.do("GET", path+"/export", "", nil); code != 404 {
+		t.Fatalf("export after delete = %d, want 404", code)
+	}
+	for _, table := range []string{"trainee_sessions", "trainee_invites", "workout_done", "measurements"} {
+		var n int
+		if err := e.app.store.db.QueryRow(context.Background(), `SELECT count(*) FROM `+table+` WHERE trainee_id = $1`, ravi.Trainee.ID).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s: %d rows left (%v)", table, n, err)
+		}
+	}
+	if code := sb.do("GET", "/api/t/today", "", nil); code != 200 {
+		t.Fatalf("the other trainee after the delete = %d, want 200", code)
 	}
 }

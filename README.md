@@ -1,6 +1,6 @@
 # Plan Tracker
 
-A phone-first web app for daily diet, macros, supplements and weekly progress, plus coach workouts and a trainee link. No front-end build step. Everything you log stays in your own browser (localStorage); the code contains none of your health data.
+A phone-first web app for daily diet, macros, supplements and weekly progress, plus coach workouts and a trainee link. No front-end build step. What you log is kept on your device, so the app works offline, and synced to your own server (Postgres) behind a login; the code contains none of your health data.
 
 ## What it does
 
@@ -8,9 +8,11 @@ A phone-first web app for daily diet, macros, supplements and weekly progress, p
 - **Progress:** weight chart with a 7-day average and goal line, the weekly adjustment rule (cut or add 150 kcal), a 7-day adherence table and a 14-day log.
 - **Settings:** edit targets, export / import a JSON backup.
 
+- **Sync:** log on the phone, see it on the laptop. A day edited on two devices while offline is merged, food by food.
+
 ## Hosting
 
-https://plan.upenderbattu.com, behind a login (only `/login` and the trainee link are public). The Go API serves `site/` from the same image, on k3s on an Oracle Cloud Arm VM; Terraform in `infra/`, Kubernetes manifests and the Helm chart in `deploy/` (Argo CD, GitOps). Every push to `main` that touches `api/` or `site/` is tested, scanned and released by CI with no manual step; see `deploy/README.md` (releases, rollback) and `docs/ROADMAP.md`. Until 2026-12-04 the app was on Netlify (plan-tracker-upen.netlify.app); that deploy is retired.
+https://plan.upenderbattu.com, behind a login (only `/login` and the trainee link are public). The Go API serves `site/` from the same image, on k3s on an Oracle Cloud Arm VM; Terraform in `infra/`, Kubernetes manifests and the Helm chart in `deploy/` (Argo CD, GitOps). Every push to `main` that touches `api/` or `site/` is tested, scanned and released by CI with no manual step; see `deploy/README.md` (releases, rollback), `docs/RECOVERY.md` (rebuilding on a new server) and `docs/ROADMAP.md`. Until 2026-12-04 the app was on Netlify (plan-tracker-upen.netlify.app); that deploy is retired.
 
 Install on your phone: iPhone Safari → Share → Add to Home Screen. Android Chrome → menu → Install app.
 
@@ -24,9 +26,9 @@ Install on your phone: iPhone Safari → Share → Add to Home Screen. Android C
 - **Coach** (password login, 30-day session cookie): post one workout per day for the next two weeks, copy last week's, reset the trainee link. **Plan a week** fills Monday to Sunday (this week or next) on one screen and saves it with one tap; empty days are rest days, clearing a saved day deletes it.
 - **Measurements** (flag `measurements`, Off / Pilot / Everyone in the Coach tab): each trainee logs weight (kg) and chest, waist, hips, arm, thigh (cm) on /t and sees their own history and change since the first entry; only they and the coach see it. The coach can add or fix anyone's entries under Trainee accounts → Measurements.
 - **Trainees** (no account): the private link `/w/<token>` shows today's and tomorrow's workout, nothing else. Resetting the link revokes the old one.
-- **Trainee accounts** (behind the feature flag `trainee_accounts`, switched in the Coach tab: Off / Pilot / Everyone): the coach adds a trainee by name and sends them a one-time invite link (7 days); they choose a username and password and log in at `/t`. They see today's workout only, tick **Done**, add a note, and see who else finished today and everyone's notes. A new link from the coach resets a password. Trainee logins use their own table and cookie and can never reach the tracker or any coach endpoint. Flag Off: nobody can log in, and the shared link works as before.
+- **Trainee accounts** (behind the feature flag `trainee_accounts`, switched in the Coach tab: Off / Pilot / Everyone): the coach adds a trainee by name and sends them a one-time invite link (7 days); they choose a username and password and log in at `/t`. They see today's workout only, tick **Done**, add a note, and see who else finished today and everyone's notes. A new link from the coach resets a password. Trainee logins use their own table and cookie and can never reach the tracker or any coach endpoint. Flag Off: nobody can log in, and the shared link works as before. The coach can export everything stored about a trainee, and delete a disabled one for good (backups keep it for up to 14 more days).
 - **Ops**: `/healthz` (liveness), `/readyz` (database reachable), Prometheus metrics on a separate port (`:9090`), JSON logs, graceful shutdown on SIGTERM, migrations on start (advisory-locked).
-- **Security**: bcrypt password, only SHA-256 hashes of session tokens stored, login rate limit (5 a minute per IP), JSON-only writes, strict security headers, distroless non-root image.
+- **Security**: bcrypt password, only SHA-256 hashes of session tokens stored, login rate limit (5 a minute per IP, separate for coach and trainees), changing the coach password logs every device out, HSTS, JSON-only writes, strict security headers, distroless non-root image.
 
 Run it locally (Docker Desktop running):
 
@@ -42,7 +44,7 @@ CI (`.github/workflows/api.yml`): gofmt, vet, tests with the race detector again
 
 ## Things to know
 
-- Data lives per device and per web address. Use the same URL every time, and export a backup every couple of weeks (Settings → Export backup). Clearing browser data erases it.
-- To ship a change, edit `index.html` (markup, CSS) or `app.js` (logic) and bump `CACHE` in `sw.js` (for example `plan-tracker-v2`) so phones pick up the new version.
-- Nutrition values are estimates taken from the plan's menu. Edit the `F` table at the top of `app.js` to change a food or its portion.
+- Your log lives on your server, with a working copy on each device; the server is backed up every night. Clearing browser data only loses changes that were not synced yet. Settings → Export backup gives you a file of your own.
+- To ship a change, edit `site/index.html` (markup, CSS) or `site/app.js` (logic), bump `CACHE` in `site/sw.js` so phones pick up the new version, and push to `main`.
+- Nutrition values are estimates taken from the plan's menu. Edit `foods` in `site/plan.json` to change a food or its portion.
 - Not medical advice.

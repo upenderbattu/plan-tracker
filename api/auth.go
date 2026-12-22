@@ -38,6 +38,7 @@ type limiter struct {
 	max    int
 	window time.Duration
 	hits   map[string][]time.Time
+	swept  time.Time // when idle keys were last dropped
 	now    func() time.Time
 }
 
@@ -49,6 +50,16 @@ func (l *limiter) allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
+	// Once per window, forget keys with no attempt inside it. Otherwise every
+	// address that ever tried to log in would stay in memory.
+	if now.Sub(l.swept) >= l.window {
+		for k, h := range l.hits {
+			if len(h) == 0 || now.Sub(h[len(h)-1]) >= l.window {
+				delete(l.hits, k)
+			}
+		}
+		l.swept = now
+	}
 	recent := l.hits[key][:0]
 	for _, t := range l.hits[key] {
 		if now.Sub(t) < l.window {
@@ -86,6 +97,10 @@ func (a *App) clientIP(r *http.Request) string {
 	return host
 }
 
+// passwordID names the current coach password without revealing it. Every
+// change of COACH_PASSWORD_HASH changes it, which ends all coach sessions.
+func (a *App) passwordID() []byte { return hashToken(string(a.coachHash)) }
+
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	if !a.limiter.allow(a.clientIP(r)) {
 		w.Header().Set("Retry-After", "60")
@@ -104,7 +119,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := newToken()
 	exp := a.now().Add(sessionTTL)
-	if err := a.store.CreateSession(r.Context(), hashToken(tok), exp); err != nil {
+	if err := a.store.CreateSession(r.Context(), hashToken(tok), a.passwordID(), exp); err != nil {
 		a.serverError(w, r, err)
 		return
 	}
@@ -132,7 +147,7 @@ func (a *App) loggedIn(r *http.Request) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	return a.store.SessionValid(r.Context(), hashToken(c.Value))
+	return a.store.SessionValid(r.Context(), hashToken(c.Value), a.passwordID())
 }
 
 // coach wraps a handler that only the logged-in coach may call.

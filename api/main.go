@@ -101,6 +101,7 @@ func run(log *slog.Logger) error {
 		trustProxy:   env("TRUST_PROXY", "false") == "true",
 		staticDir:    staticDir,
 		limiter:      newLimiter(5, time.Minute),
+		teamLimiter:  newLimiter(5, time.Minute),
 		log:          log,
 		now:          time.Now,
 		plan:         plan,
@@ -132,6 +133,10 @@ func run(log *slog.Logger) error {
 			if ctx.Err() == nil {
 				errc <- fmt.Errorf("migrations: %w", err)
 			}
+			return
+		}
+		if err := store.AdoptSessions(ctx, app.passwordID()); err != nil {
+			errc <- fmt.Errorf("sessions: %w", err)
 			return
 		}
 		app.starting.Store(false)

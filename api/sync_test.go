@@ -13,6 +13,7 @@ type syncOut struct {
 		Date      string         `json:"date"`
 		Data      map[string]any `json:"data"`
 		UpdatedAt string         `json:"updatedAt"`
+		Rev       int64          `json:"rev"`
 	} `json:"days"`
 	Changes []struct {
 		Date      string         `json:"date"`
@@ -195,5 +196,46 @@ func TestSyncPlanChanges(t *testing.T) {
 	e.do("POST", "/api/sync", `{"cursor":0,"days":[],"changes":[{"date":"2026-12-03","meal":"lunch","data":{"items":[{"name":"old"}]},"updatedAt":"2026-12-03T15:30:00Z"}]}`, &r2)
 	if got := r2.change("2026-12-03", "lunch"); got == nil || len(got) != 0 {
 		t.Fatalf("change after reset + older push = %v, want {}", got)
+	}
+}
+
+// A day pushed with the revision it was edited from is written only if nobody
+// changed the day since; otherwise the device gets the stored day to merge with.
+func TestSyncBaseRevision(t *testing.T) {
+	e := setup(t)
+	e.login()
+	const day = "2026-12-01"
+	push := func(base int64, note, at string) syncOut {
+		t.Helper()
+		var out syncOut
+		body := fmt.Sprintf(`{"cursor":1000000,"days":[{"date":%q,"base":%d,"data":{"notes":%q},"updatedAt":%q}]}`, day, base, note, at)
+		if code := e.do("POST", "/api/sync", body, &out); code != 200 || len(out.Days) != 1 {
+			t.Fatalf("push %s = %d, %+v", note, code, out)
+		}
+		return out
+	}
+	first := push(0, "first", "2026-12-01T10:00:00Z")
+	r1 := first.Days[0].Rev
+	if first.day(day)["notes"] != "first" || r1 == 0 {
+		t.Fatalf("first push = %+v", first)
+	}
+	// Right base: written, even from a device whose clock is behind.
+	second := push(r1, "second", "2026-12-01T09:00:00Z")
+	r2 := second.Days[0].Rev
+	if second.day(day)["notes"] != "second" || r2 <= r1 {
+		t.Fatalf("push on the current rev = %+v", second)
+	}
+	at := func(o syncOut) time.Time { v, _ := time.Parse(time.RFC3339Nano, o.Days[0].UpdatedAt); return v }
+	if !at(second).After(at(first)) {
+		t.Fatalf("updatedAt went back: %s after %s", second.Days[0].UpdatedAt, first.Days[0].UpdatedAt)
+	}
+	// Stale base: not written although it is newer, and the stored day comes back.
+	for _, base := range []int64{r1, 0} {
+		if got := push(base, "stale", "2026-12-01T20:00:00Z"); got.day(day)["notes"] != "second" || got.Days[0].Rev != r2 {
+			t.Fatalf("push on stale rev %d = %+v", base, got)
+		}
+	}
+	if got := push(r2, "merged", "2026-12-01T20:00:00Z"); got.day(day)["notes"] != "merged" {
+		t.Fatalf("push of the merged day = %+v", got)
 	}
 }

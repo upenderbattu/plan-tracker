@@ -60,7 +60,7 @@ Prerequisites on the Mac: `terraform`, `oci` (with `~/.oci/config` from
 
 - **Out of host capacity** on create: set `availability_domain_index` to 1 or 2, or retry later.
 - **Rebuild the server on purpose:** `terraform apply -replace=oci_core_instance.k3s`
-  (needs a fresh Tailscale auth key). The cluster's data is lost unless restored from backup (step 3c).
+  is only one step of it; follow [docs/RECOVERY.md](../../docs/RECOVERY.md), or the sealing keys and data are lost.
 - New Ubuntu images and edits to cloud-init do not replace the VM (see `lifecycle` in compute.tf);
   the OS patches itself with unattended-upgrades and reboots at 09:00 UTC when needed.
 - The Tailscale auth key ends up in the VM's metadata and in Terraform state, which is why it is
