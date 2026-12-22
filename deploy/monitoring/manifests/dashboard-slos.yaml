@@ -658,7 +658,7 @@ data:
        "targets": [
         {
          "refId": "A",
-         "expr": "sum by (route, code) (rate(plantracker_http_requests_total{route!~\"/healthz|/readyz\"}[5m]))",
+         "expr": "sum by (route, code) (rate(plantracker_http_requests_total{route!~\"/healthz|/readyz|/mcp\"}[5m]))",
          "legendFormat": "{{code}} {{route}}",
          "datasource": {
           "type": "prometheus",
@@ -691,7 +691,7 @@ data:
        "targets": [
         {
          "refId": "A",
-         "expr": "histogram_quantile(0.95, sum by (le, route) (rate(plantracker_http_request_duration_seconds_bucket{route!~\"/healthz|/readyz\"}[5m])))",
+         "expr": "histogram_quantile(0.95, sum by (le, route) (rate(plantracker_http_request_duration_seconds_bucket{route!~\"/healthz|/readyz|/mcp\"}[5m])))",
          "legendFormat": "{{route}}",
          "datasource": {
           "type": "prometheus",

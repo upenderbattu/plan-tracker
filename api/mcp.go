@@ -70,11 +70,6 @@ func (a *App) mcpHandler() http.Handler {
 			return
 		}
 		ip := a.clientIP(r)
-		if !a.mcpLimiter.allow("mcp") {
-			w.Header().Set("Retry-After", "60")
-			writeError(w, http.StatusTooManyRequests, "too many requests")
-			return
-		}
 		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		sum := sha256.Sum256([]byte(strings.TrimSpace(tok)))
 		if !ok || subtle.ConstantTimeCompare(sum[:], a.mcpTokenHash) != 1 {
@@ -88,6 +83,13 @@ func (a *App) mcpHandler() http.Handler {
 			a.log.Warn("mcp: bad token", "ip", ip)
 			w.Header().Set("WWW-Authenticate", `Bearer realm="plan-tracker"`)
 			writeError(w, http.StatusUnauthorized, "missing or wrong bearer token")
+			return
+		}
+		// Shared by all valid calls, so only after the token check: before it,
+		// anyone could use it up and lock the connector out.
+		if !a.mcpLimiter.allow("mcp") {
+			w.Header().Set("Retry-After", "60")
+			writeError(w, http.StatusTooManyRequests, "too many requests")
 			return
 		}
 		h.ServeHTTP(w, r)

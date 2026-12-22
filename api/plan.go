@@ -272,6 +272,9 @@ func (p *Plan) dayPlan(date time.Time, changes map[string]json.RawMessage) DayPl
 				continue // no pre-workout shake on this weekday
 			}
 			t = w.Shake
+			if t == "" {
+				t = w.TrainAt // a shake added on a day without one, as in planItems()
+			}
 		}
 		pm := PlannedMeal{Meal: m.ID, Name: m.Name, Time: t}
 		if len(ch.Items) > 0 {

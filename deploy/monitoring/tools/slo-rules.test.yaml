@@ -75,7 +75,7 @@ tests:
           - exp_labels: {severity: critical, slo: latency}
             exp_annotations:
               summary: "plan-tracker latency SLO: error budget burning fast"
-              description: "SLO: 95% of real requests (not probes or health checks) finish in under 300 ms, over 30 days. At this rate the 30-day error budget is gone in about 2 days. Dashboard: Grafana, Plan tracker SLOs."
+              description: "SLO: 95% of real requests (not probes, health checks or the Claude connector) finish in under 300 ms, over 30 days. At this rate the 30-day error budget is gone in about 2 days. Dashboard: Grafana, Plan tracker SLOs."
 
   # Busy, all fast, plus an old pod without the 0.3 bucket: no alert.
   - interval: 1m
@@ -135,3 +135,97 @@ tests:
       - eval_time: 15m
         alertname: PlanTrackerReleaseStuck
         exp_alerts: []
+
+  # The Claude connector holds requests open for minutes: never an alert.
+  - interval: 1m
+    input_series:
+      - series: 'plantracker_http_request_duration_seconds_bucket{route="/mcp", le="0.3"}'
+        values: '0x60'
+      - series: 'plantracker_http_request_duration_seconds_bucket{route="/mcp", le="+Inf"}'
+        values: '0+5x60'
+      - series: 'plantracker_http_request_duration_seconds_count{route="/mcp"}'
+        values: '0+5x60'
+      - series: 'plantracker_http_request_duration_seconds_bucket{route="/", le="0.3"}'
+        values: '0+5x60'
+      - series: 'plantracker_http_request_duration_seconds_bucket{route="/", le="+Inf"}'
+        values: '0+5x60'
+      - series: 'plantracker_http_request_duration_seconds_count{route="/"}'
+        values: '0+5x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PlanTrackerLatencyBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: PlanTrackerLatencyBudgetBurnSlow
+        exp_alerts: []
+
+  # Backups (test time starts at 0, so a timestamp of 0 is "backed up at the start").
+  # The last backup gets old: quiet at 25 h, alert after 26 h. A restore drill's
+  # fresh cluster must not hide it.
+  - interval: 5m
+    input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="plan-tracker", pod="plan-db-1"}'
+        values: '0x336'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="plan-tracker", pod="plan-db-drill-1"}'
+        values: '0+300x336'
+      - series: 'cnpg_pg_stat_archiver_last_archived_time{namespace="plan-tracker", pod="plan-db-1"}'
+        values: '0+300x336'
+      - series: 'cnpg_pg_stat_archiver_last_failed_time{namespace="plan-tracker", pod="plan-db-1"}'
+        values: '-1x336'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: PlanTrackerBackupFailing
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: PlanTrackerBackupFailing
+        exp_alerts: &backup
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Postgres backup failed or is over 26 hours old"
+              description: "The daily base backup of plan-db did not complete. Check: kubectl -n plan-tracker get backup; kubectl -n plan-tracker describe the newest one; logs of plan-db-1 (container plugin-barman-cloud)."
+      - eval_time: 27h
+        alertname: PlanTrackerWALArchivingFailing
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: PlanTrackerBackupDataMissing
+        exp_alerts: []
+
+  # A backup and WAL archiving fail an hour in: both alert well before 26 h.
+  - interval: 5m
+    input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="plan-tracker", pod="plan-db-1"}'
+        values: '0x24'
+      - series: 'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="plan-tracker", pod="plan-db-1"}'
+        values: '0x11 3600x12'
+      - series: 'cnpg_pg_stat_archiver_last_archived_time{namespace="plan-tracker", pod="plan-db-1"}'
+        values: '0+300x11 3300x12'
+      - series: 'cnpg_pg_stat_archiver_last_failed_time{namespace="plan-tracker", pod="plan-db-1"}'
+        values: '-1x11 3600x12'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: PlanTrackerBackupFailing
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PlanTrackerBackupFailing
+        exp_alerts: *backup
+      - eval_time: 90m
+        alertname: PlanTrackerWALArchivingFailing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Postgres WAL archiving is failing"
+              description: "Changes since the last archived WAL are not in the backup bucket, and unarchived WAL fills the database disk. Check: logs of plan-db-1 (container plugin-barman-cloud), the bucket and its credentials."
+
+  # No backup metrics at all.
+  - interval: 5m
+    input_series:
+      - series: 'up{job="something-else"}'
+        values: '1x24'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PlanTrackerBackupDataMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: plan-tracker}
+            exp_annotations:
+              summary: "No backup metrics from Postgres"
+              description: "The backup alerts are blind. Check plan-db-1, its PodMonitor and the barman-cloud plugin."

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testMCPToken = "test-mcp-token-0123456789abcdef"
@@ -82,6 +83,20 @@ func TestMCPAuth(t *testing.T) {
 	e.app.mcpTokenHash = nil
 	if code, _ := e.mcpCall(testMCPToken, "tools/list", map[string]any{}); code != 404 {
 		t.Errorf("unconfigured: status %d, want 404", code)
+	}
+}
+
+// Requests without the token must not use up the connector's own allowance.
+func TestMCPLimitCountsOnlyValidCalls(t *testing.T) {
+	e := setup(t)
+	e.app.mcpLimiter = newLimiter(2, time.Minute)
+	for range 10 {
+		e.mcpCall("guess", "tools/list", map[string]any{})
+	}
+	for i, want := range []int{200, 200, 429} {
+		if code, _ := e.mcpCall(testMCPToken, "tools/list", map[string]any{}); code != want {
+			t.Errorf("valid call %d: status %d, want %d", i+1, code, want)
+		}
 	}
 }
 

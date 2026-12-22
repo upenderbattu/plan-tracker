@@ -5,7 +5,13 @@ Multi-window, multi-burn-rate alerts as in the Google SRE Workbook, ch. 5."""
 import pathlib
 
 PROBE = 'probe_success{instance="https://plan.upenderbattu.com/readyz"}'
-REAL = 'route!~"/healthz|/readyz"'
+# /mcp is left out: the Claude connector holds requests open for about 4 minutes,
+# which is waiting, not slowness. Counting it paged on 12 of 14 days (Dec 2026).
+REAL = 'route!~"/healthz|/readyz|/mcp"'
+# The live database only, not the restore drill's plan-db-drill-1.
+DB = 'namespace="plan-tracker", pod=~"plan-db-[0-9]+"'
+BACKUP = "barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{" + DB + "}"
+BACKUP_FAILED = "barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{" + DB + "}"
 B = "plantracker_http_request_duration_seconds_bucket"
 WINDOWS = ["5m", "30m", "1h", "2h", "6h", "1d", "3d", "30d"]
 
@@ -24,7 +30,7 @@ SLOS = {
             f'1 - (sum(rate({B}{{{REAL},le="0.3"}}[{w}]))'
             f' / sum(rate({B}{{{REAL},le="+Inf"}}[{w}]) and ignoring(le) rate({B}{{{REAL},le="0.3"}}[{w}])))'
         ),
-        "95% of real requests (not probes or health checks) finish in under 300 ms, over 30 days",
+        "95% of real requests (not probes, health checks or the Claude connector) finish in under 300 ms, over 30 days",
     ),
 }
 # Too few real requests make a ratio meaningless (1 slow request of 2 = 50%).
@@ -100,7 +106,29 @@ out += ["    - name: plan-tracker-symptoms", "      rules:",
         "          labels: {severity: warning}",
         "          annotations:",
         '            summary: "plan-tracker release stuck: pods not up to date or not available for 5 minutes"',
-        '            description: "A rollout has not finished in 5 minutes (a healthy one takes under 1). Old pods keep serving while new ones fail, so users may see nothing yet. Check: kubectl -n plan-tracker get pods; logs of the newest pod (--previous if it crash-loops); git log -- deploy/charts/plan-tracker/values-prod.yaml. Roll back: git revert the release commit."']
+        '            description: "A rollout has not finished in 5 minutes (a healthy one takes under 1). Old pods keep serving while new ones fail, so users may see nothing yet. Check: kubectl -n plan-tracker get pods; logs of the newest pod (--previous if it crash-loops); git log -- deploy/charts/plan-tracker/values-prod.yaml. Roll back: git revert the release commit."',
+        # Base backups run daily at 08:00 UTC; 26 h leaves room for a slow one.
+        "        - alert: PlanTrackerBackupFailing",
+        f"          expr: time() - max({BACKUP}) > 26 * 3600 or max({BACKUP_FAILED}) > max({BACKUP})",
+        "          for: 15m",
+        "          labels: {severity: warning}",
+        "          annotations:",
+        '            summary: "Postgres backup failed or is over 26 hours old"',
+        '            description: "The daily base backup of plan-db did not complete. Check: kubectl -n plan-tracker get backup; kubectl -n plan-tracker describe the newest one; logs of plan-db-1 (container plugin-barman-cloud)."',
+        "        - alert: PlanTrackerWALArchivingFailing",
+        f"          expr: max(cnpg_pg_stat_archiver_last_failed_time{{{DB}}}) > max(cnpg_pg_stat_archiver_last_archived_time{{{DB}}})",
+        "          for: 15m",
+        "          labels: {severity: warning}",
+        "          annotations:",
+        '            summary: "Postgres WAL archiving is failing"',
+        '            description: "Changes since the last archived WAL are not in the backup bucket, and unarchived WAL fills the database disk. Check: logs of plan-db-1 (container plugin-barman-cloud), the bucket and its credentials."',
+        "        - alert: PlanTrackerBackupDataMissing",
+        f"          expr: absent({BACKUP}) or absent(cnpg_pg_stat_archiver_last_archived_time{{{DB}}})",
+        "          for: 30m",
+        "          labels: {severity: warning}",
+        "          annotations:",
+        '            summary: "No backup metrics from Postgres"',
+        '            description: "The backup alerts are blind. Check plan-db-1, its PodMonitor and the barman-cloud plugin."']
 p = pathlib.Path(__file__).resolve().parents[1] / "manifests" / "slo-rules.yaml"
 p.write_text("\n".join(out) + "\n")
 print("wrote", p)

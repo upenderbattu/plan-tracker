@@ -5,7 +5,7 @@ import json, pathlib
 
 P = {"type": "prometheus", "uid": "prometheus"}
 L = {"type": "loki", "uid": "loki"}
-REAL = 'route!~"/healthz|/readyz"'
+REAL = 'route!~"/healthz|/readyz|/mcp"'  # as in gen-slo-rules.py
 panels, y = [], 0
 
 def add(p, w, h):

@@ -32,6 +32,13 @@
   async function showInvite() {
     let r;
     try { r = await api('GET', '/api/t/invite/' + encodeURIComponent(inviteToken)); } catch (e) { return offline(); }
+    if (r.status === 404) {
+      // Used or expired. Most people who come back here already have an account:
+      // show their page if they are logged in, else the login form.
+      inviteToken = '';
+      history.replaceState(null, '', '/t');
+      return load('This link was already used or has expired. If you have set up your account, log in below. If not, ask your coach for a new link.');
+    }
     if (!r.ok) { app.innerHTML = `<h1>Workout</h1><div class="card">${esc(errOf(r, 'This invite link does not work.'))}</div>`; return; }
     const reset = !!r.data.username;
     app.innerHTML = `<h1>Hi ${esc(r.data.name)}</h1><form class="card" id="inv">
@@ -194,10 +201,10 @@
     }
   });
 
-  async function load() {
+  async function load(note) {
     let r;
     try { r = await api('GET', '/api/t/today'); } catch (e) { return offline(); }
-    if (r.status === 401) { state = null; return showLogin(); }
+    if (r.status === 401) { state = null; return showLogin(note); }
     if (!r.ok) { state = null; app.innerHTML = `<h1>Workout</h1><div class="card">${esc(errOf(r, 'Something went wrong.'))}</div>`; return; }
     const el = document.activeElement;
     const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
