@@ -1,5 +1,5 @@
 // Offline cache. Bump CACHE when you change index.html, app.js or plan.json so phones pick up the new version.
-const CACHE = 'plan-tracker-v24';
+const CACHE = 'plan-tracker-v25';
 const FILES = ['./', 'index.html', 'app.js', 'chart.js', 'plan.json', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -12,6 +12,25 @@ self.addEventListener('activate', e => {
       .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
+});
+
+// Reminders (api/push.go): show what the server sent. iPhones require that every
+// push shows something, so there is always a title.
+self.addEventListener('push', e => {
+  let m = {};
+  try { m = e.data.json(); } catch (err) { /* keep the default text */ }
+  e.waitUntil(self.registration.showNotification(m.title || 'Plan Tracker', {
+    body:m.body || '', tag:m.tag || 'reminder', icon:'icon-192.png', badge:'icon-192.png'}));
+});
+// A tap opens Today, in the app that is already open if there is one.
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({type:'window', includeUncontrolled:true}).then(list => {
+    const c = list.find(w => new URL(w.url).pathname === '/');
+    if (!c) return self.clients.openWindow('./#today');
+    c.postMessage({open:'today'});
+    return c.focus();
+  }));
 });
 
 // Network first so updates show up quickly; fall back to cache when offline.

@@ -32,7 +32,8 @@ function browser(pathname, routes) {
     fetch:async (url, opt = {}) => routes(opt.method || 'GET', String(url), opt),
   };
   w.window = w; w.self = w; w.globalThis = w;
-  return {w, el, click:data => { const t = {dataset:data}; t.closest = () => t; for (const fn of listeners.click || []) fn({target:t, preventDefault() {}}); }};
+  return {w, el, click:data => { const t = {dataset:data}; t.closest = () => t; for (const fn of listeners.click || []) fn({target:t, preventDefault() {}}); },
+    change:(data, props) => { for (const fn of listeners.change || []) fn({target:{dataset:data, files:[], ...props}}); }};
 }
 const run = (b, file) => { for (const f of ['chart.js', file]) vm.runInNewContext(read(f), b.w, {filename:'site/' + f}); };
 
@@ -132,6 +133,13 @@ else {
   app.click({act:'goday', id:'2025-12-31'}); check(T.ui.date === '2025-12-31' && !T.ui.cal, 'calendar: a tap does not open the day');
   for (const n of [0, 1, 2]) delete days[back(n)];
 
+  // Reminders: the server's supplement times and steps are the plan's own.
+  const steps = T.planItems(back(0)), supps = JSON.parse(read('plan.json')).supplements;
+  for (const x of supps) {
+    const it = steps.find(q => q.supps && q.supps.includes(x.id));
+    check(it && it.id === x.step && (x.at === 'wake' ? it.id === 'wake' : it.t === x.at), `plan.json: supplement ${x.id} is not at step ${x.step}, ${x.at}`);
+  }
+
   // 3. The app and the Claude connector (dayPlan in api/plan.go) agree on each
   //    day: which meals, when, which foods, and what one tap logs.
   const NAMES = Object.fromEntries(T.MEALS.map(m => [m.id, m.name]));
@@ -160,6 +168,59 @@ else {
     }
     draw('plan tab on ' + d);
   }
+}
+
+// Reminders on a phone that can: on, times, test, off; and again after a restart.
+{
+  const calls = [];
+  let sub = null, asked = 0;
+  const bytes = n => new Uint8Array(n).fill(4).buffer;
+  const mk = () => ({endpoint:'https://web.push.apple.com/x', getKey:k => bytes(k === 'auth' ? 16 : 65), options:{}, unsubscribe:async () => { sub = null; return true; }});
+  const phone = browser('/', (method, url, opt) => {
+    if (url === 'plan.json') return answer(200, JSON.parse(read('plan.json')));
+    if (url.startsWith('/api/push')) { calls.push([method, url, opt.body && JSON.parse(opt.body)]); return url === '/api/push' ? answer(200, {publicKey:'BAQE'}) : answer(204, null); }
+    return answer(503, {error:'not in this test'});
+  });
+  const reg = {pushManager:{getSubscription:async () => sub, subscribe:async () => (sub = mk())}};
+  phone.w.navigator = {userAgent:'test', serviceWorker:{register:async () => reg, ready:Promise.resolve(reg), addEventListener() {}}};
+  phone.w.PushManager = class {}; phone.w.atob = atob; phone.w.btoa = btoa;
+  phone.w.Notification = {permission:'default', requestPermission:async () => { asked++; return (phone.w.Notification.permission = 'granted'); }};
+  run(phone, 'app.js'); await settle();
+  const html = () => phone.el('app').innerHTML, T = phone.w.__tracker;
+  phone.click({act:'tab', id:'settings'});
+  check(html().includes('Turn on for this device') && !asked && !calls.length, 'reminders: must wait for a tap before asking');
+  phone.click({act:'pushon'}); await settle();
+  const s = calls.find(c => c[1] === '/api/push/subscribe');
+  check(s && s[2].endpoint === 'https://web.push.apple.com/x' && s[2].p256dh.length === 87 && s[2].auth.length === 22, 'reminders: subscribe sent ' + JSON.stringify(s));
+  for (const x of ['Morning weigh-in', 'value="13:00"', 'value="20:30"', 'Send a test']) check(html().includes(x), `reminders: "${x}" missing`);
+  phone.change({remindat:'noon'}, {value:'12:45'}); phone.change({remind:'weigh'}, {checked:false});
+  check(JSON.stringify(T.S().settings.remind) === '{"noon":{"at":"12:45"},"weigh":{"off":true}}', 'reminders: settings ' + JSON.stringify(T.S().settings.remind));
+  phone.click({act:'pushtest'}); await settle(); check(html().includes('Sent.'), 'reminders: no answer to the test');
+  calls.length = 0; run(phone, 'app.js'); await settle();
+  check(calls.some(c => c[1] === '/api/push/subscribe'), 'reminders: not repeated after a restart');
+  phone.click({act:'tab', id:'settings'}); phone.click({act:'pushoff'}); await settle();
+  check(!sub && calls.some(c => c[1] === '/api/push/unsubscribe') && html().includes('Turn on for this device'), 'reminders: still on after turning off');
+}
+
+// The service worker shows every push, readable or not, and a tap opens Today.
+{
+  const on = {}, shown = [], opened = [], posted = [];
+  let windows = [], work;
+  const w = {URL, location:{origin:'https://example.test'}, addEventListener:(t, fn) => { on[t] = fn; }, caches:{},
+    registration:{showNotification:async (title, o) => { shown.push([title, o.body, o.tag]); }},
+    clients:{matchAll:async () => windows, openWindow:async u => { opened.push(u); }}};
+  w.self = w;
+  vm.runInNewContext(read('sw.js'), w);
+  const fire = async (type, ev) => { on[type]({...ev, waitUntil:p => { work = p; }}); await work; };
+  await fire('push', {data:{json:() => ({title:'A', body:'B', tag:'noon'})}});
+  await fire('push', {data:null});
+  check(JSON.stringify(shown) === '[["A","B","noon"],["Plan Tracker","","reminder"]]', 'sw.js: push shows ' + JSON.stringify(shown));
+  const notification = {close() {}};
+  await fire('notificationclick', {notification});
+  check(opened[0] === './#today', 'sw.js: a tap opens ' + opened[0]);
+  windows = [{url:'https://example.test/t', focus() {}}, {url:'https://example.test/', postMessage:m => posted.push(m.open), focus:async () => {}}];
+  await fire('notificationclick', {notification});
+  check(opened.length === 1 && posted[0] === 'today', 'sw.js: a tap does not use the open app');
 }
 
 // 4. Trainee page: a used or expired invite link leads to the login form, or

@@ -107,6 +107,7 @@ func run(log *slog.Logger) error {
 		plan:         plan,
 		mcpTokenHash: mcpHash,
 		mcpLimiter:   newLimiter(120, time.Minute),
+		pushClient:   newPushClient(),
 	}
 	// Serve at once, not ready until the schema is migrated. /healthz answers
 	// meanwhile, so Kubernetes never restarts a pod for a database it can't reach:
@@ -139,8 +140,13 @@ func run(log *slog.Logger) error {
 			errc <- fmt.Errorf("sessions: %w", err)
 			return
 		}
+		if err := store.EnsurePushKeys(ctx); err != nil {
+			errc <- fmt.Errorf("push keys: %w", err)
+			return
+		}
 		app.starting.Store(false)
 		log.Info("database migrated, ready")
+		app.runReminders(ctx)
 	}()
 	log.Info("listening", "addr", srv.Addr, "metrics", metrics.Addr, "tz", tz.String(), "mcp", len(mcpHash) > 0)
 

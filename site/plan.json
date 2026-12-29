@@ -448,48 +448,53 @@
  ],
  "supplements": [
   {
-   "id": "haleem",
+   "id": "haleem", "at": "wake", "step": "wake",
    "l": "Haleem seeds water (on waking)"
   },
   {
-   "id": "d3k2",
+   "id": "d3k2", "at": "9:00", "step": "bf",
    "l": "D3 + K2 (9:00 with breakfast)"
   },
   {
-   "id": "vitc",
+   "id": "vitc", "at": "9:00", "step": "bf",
    "l": "Vitamin C (9:00)"
   },
   {
-   "id": "ster1",
+   "id": "ster1", "at": "9:00", "step": "bf",
    "l": "Plant sterols 1 g (9:00)"
   },
   {
-   "id": "psy1",
+   "id": "psy1", "at": "11:00", "step": "psy1",
    "l": "Psyllium 5 g in 300 ml water (11:00)",
    "food": "psy"
   },
   {
-   "id": "psy2",
+   "id": "psy2", "at": "16:30", "step": "psy2",
    "l": "Psyllium 5 g in 300 ml water (16:30)",
    "food": "psy"
   },
   {
-   "id": "ster2",
+   "id": "ster2", "at": "17:00", "step": "dinner",
    "l": "Plant sterols 1 g (dinner)"
   },
   {
-   "id": "zmo",
+   "id": "zmo", "at": "21:00", "step": "night",
    "l": "ZMO (21:00)"
   },
   {
-   "id": "mg",
+   "id": "mg", "at": "21:00", "step": "night",
    "l": "Magnesium bisglycinate (21:00)"
   },
   {
-   "id": "ash",
+   "id": "ash", "at": "21:00", "step": "night",
    "l": "Ashwagandha tablet (21:00)"
   }
  ],
+  "reminders": [
+    {"id": "weigh", "l": "Morning weigh-in", "at": "wake", "d": "5 minutes after your wake-up time in the plan, if no weight is logged"},
+    {"id": "noon", "l": "Midday", "at": "13:00", "d": "If no meal is logged yet"},
+    {"id": "evening", "l": "Evening check", "at": "20:30", "d": "If dinner, supplements or water are still open"}
+  ],
  "training": [
   "Rest",
   "CrossFit",

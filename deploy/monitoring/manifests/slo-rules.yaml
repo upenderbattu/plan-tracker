@@ -154,3 +154,10 @@ spec:
           annotations:
             summary: "No backup metrics from Postgres"
             description: "The backup alerts are blind. Check plan-db-1, its PodMonitor and the barman-cloud plugin."
+        - alert: PlanTrackerRemindersFailing
+          expr: sum(increase(plantracker_push_sends_total{result="error"}[1h])) > 5 unless sum(increase(plantracker_push_sends_total{result="ok"}[1h])) > 0
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: "Reminder notifications are not going out"
+            description: "Reminder notifications were refused or could not be sent for an hour and none got through. Check: logs of the plan-tracker pods for push failed (it says what the push service answered), and the 443 rule in the plan-tracker NetworkPolicy."

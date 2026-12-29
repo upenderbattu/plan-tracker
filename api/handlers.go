@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	webpush "github.com/SherClockHolmes/webpush-go"
 )
 
 // App holds dependencies for the HTTP handlers.
@@ -25,10 +27,11 @@ type App struct {
 	teamLimiter  *limiter // trainee logins and invites, per IP: they never use up the coach's attempts
 	log          *slog.Logger
 	now          func() time.Time
-	plan         *Plan       // site/plan.json, for the Claude connector
-	mcpTokenHash []byte      // SHA-256 of the connector's bearer token; nil = /mcp off
-	mcpLimiter   *limiter    // all /mcp requests, after the token check
-	starting     atomic.Bool // true until the startup migrations have run
+	plan         *Plan              // site/plan.json, for the Claude connector
+	mcpTokenHash []byte             // SHA-256 of the connector's bearer token; nil = /mcp off
+	mcpLimiter   *limiter           // all /mcp requests, after the token check
+	pushClient   webpush.HTTPClient // reminders (push.go)
+	starting     atomic.Bool        // true until the startup migrations have run
 }
 
 const dateLayout = "2006-01-02"
@@ -49,6 +52,11 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/share", a.coach(a.getShare))
 	mux.HandleFunc("POST /api/share/rotate", a.coach(a.rotateShare))
 	mux.HandleFunc("POST /api/sync", a.coach(a.sync)) // diet sync, step 5
+	// Reminders on the coach's own devices (push.go).
+	mux.HandleFunc("GET /api/push", a.coach(a.getPush))
+	mux.HandleFunc("POST /api/push/subscribe", a.coach(a.subscribePush))
+	mux.HandleFunc("POST /api/push/unsubscribe", a.coach(a.unsubscribePush))
+	mux.HandleFunc("POST /api/push/test", a.coach(a.testPush))
 	// Trainee accounts (trainees.go): the coach's side.
 	mux.HandleFunc("GET /api/flags", a.coach(a.getFlags))
 	mux.HandleFunc("PUT /api/flags/{name}", a.coach(a.putFlag))

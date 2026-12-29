@@ -1432,6 +1432,101 @@ function syncText() {
   return `Your log is saved on your server and shows on every device you log in on: ${when}.${waiting}`;
 }
 
+/* ---------- reminders (api/push.go) ---------- */
+// The server sends them, so this device only has to subscribe. Which ones and
+// when is a synced setting (settings.remind, defaults in plan.json); being on
+// is per device. Every start repeats the subscription: after a new login, or
+// when the browser dropped it, the reminders carry on by themselves.
+const REMIND = PLAN.reminders || [];
+const PUSH_KEY = 'plan_tracker_push_v1';
+const push = {status:'', busy:false, msg:''}; // status: '', none, install, denied, off, on
+const pushWanted = v => {
+  try { if (v !== undefined) localStorage.setItem(PUSH_KEY, v ? 'on' : 'off'); return localStorage.getItem(PUSH_KEY) === 'on'; } catch (e) { return false; }
+};
+const pushCan = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const remindOf = r => ({at:r.at, off:false, ...((S.settings.remind || {})[r.id] || {})});
+function setRemind(id, change) {
+  const all = S.settings.remind || {};
+  S.settings.remind = {...all, [id]:{...(all[id] || {}), ...change}};
+  save();
+}
+const keyBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const keyText = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const pushSub = async () => (await navigator.serviceWorker.ready).pushManager.getSubscription();
+
+// Subscribes this device (or finds its subscription) and tells the server.
+async function pushRegister() {
+  const k = await api('GET', '/api/push');
+  if (!k.ok) throw new Error(k.status === 401 ? 'Log in again first.' : 'The server did not answer. Try again in a minute.');
+  const pm = (await navigator.serviceWorker.ready).pushManager;
+  let sub = await pm.getSubscription();
+  // Made for another server key (a rebuilt database): it would never work.
+  if (sub && sub.options && sub.options.applicationServerKey && keyText(sub.options.applicationServerKey) !== k.data.publicKey) { await sub.unsubscribe(); sub = null; }
+  if (!sub) sub = await pm.subscribe({userVisibleOnly:true, applicationServerKey:keyBytes(k.data.publicKey)});
+  const r = await api('POST', '/api/push/subscribe', {endpoint:sub.endpoint, p256dh:keyText(sub.getKey('p256dh')), auth:keyText(sub.getKey('auth'))});
+  if (!r.ok) throw new Error((r.data && r.data.error) || 'The server did not accept this device.');
+}
+
+async function pushStart() {
+  if (!pushCan()) {
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent || '');
+    push.status = ios && !navigator.standalone ? 'install' : 'none';
+  } else if (Notification.permission === 'denied') push.status = 'denied';
+  else if (Notification.permission !== 'granted' || !pushWanted()) push.status = 'off';
+  else {
+    push.status = 'on';
+    try { await pushRegister(); push.msg = ''; } catch (e) { if (navigator.onLine !== false) push.msg = 'Reminders may not arrive: ' + e.message; }
+  }
+  if (ui.tab === 'settings') render();
+}
+
+async function pushAction(act) {
+  if (push.busy) return;
+  push.busy = true; push.msg = '';
+  try {
+    if (act === 'pushon') {
+      const p = await Notification.requestPermission(); // first: iPhones only ask right after a tap
+      if (p !== 'granted') { push.status = p === 'denied' ? 'denied' : 'off'; return; }
+      render();
+      await pushRegister();
+      pushWanted(true); push.status = 'on'; push.msg = 'On. Send a test to see one.';
+    } else if (act === 'pushoff') {
+      const sub = await pushSub();
+      pushWanted(false); push.status = 'off';
+      if (sub) { await sub.unsubscribe(); await api('POST', '/api/push/unsubscribe', {endpoint:sub.endpoint}); }
+    } else {
+      const sub = await pushSub();
+      const r = sub ? await api('POST', '/api/push/test', {endpoint:sub.endpoint}) : null;
+      push.msg = !r ? 'Turn reminders off and on again.' : r.ok ? 'Sent. It should show within a few seconds.' : (r.data && r.data.error) || 'That did not work.';
+    }
+  } catch (e) { push.msg = e instanceof TypeError ? 'No connection. Try again when you are online.' : e.message || 'That did not work.'; }
+  finally { push.busy = false; render(); }
+}
+
+function viewReminders() {
+  const text = {
+    install:'On an iPhone, reminders only work from the home screen. In Safari: Share, then Add to Home Screen. Open the app from there and come back to this page.',
+    none:'This browser cannot show notifications.',
+    denied:'Notifications are blocked for this app. Allow them in your phone or browser settings, then reopen the app.',
+    off:'Up to three a day, and only for what you have not logged yet.',
+  }[push.status];
+  const btn = (act, label, cls) => `<button class="${cls} grow" data-act="${act}" ${push.busy ? 'disabled' : ''}>${label}</button>`;
+  let h = `<div class="card"><h2>Reminders</h2>`;
+  if (text) h += `<div class="small">${text}</div>`;
+  if (push.status === 'off') h += `<div class="row" style="margin-top:8px">${btn('pushon', push.busy ? 'Turning on...' : 'Turn on for this device', 'primary')}</div>`;
+  if (push.status === 'on') {
+    h += REMIND.map(r => {
+      const v = remindOf(r);
+      return `<div class="row between" style="margin-bottom:10px"><label class="check grow" style="color:var(--ink);font-size:16px;margin:0"><input type="checkbox" data-remind="${r.id}" ${v.off ? '' : 'checked'}><span>${esc(r.l)}<br><span class="mute small">${esc(r.d)}</span></span></label>` +
+        (r.at === 'wake' ? '' : `<input type="time" style="width:auto;flex:none" aria-label="${esc(r.l)}: time" data-remindat="${r.id}" value="${esc(v.at)}">`) + `</div>`;
+    }).join('') +
+    `<div class="mute small" style="margin-bottom:8px">Times are New York time and apply to all your devices.</div>
+    <div class="row">${btn('pushtest', 'Send a test', '')}${btn('pushoff', 'Turn off here', '')}</div>`;
+  }
+  if (push.msg) h += `<div class="small" role="status" style="margin-top:8px">${esc(push.msg)}</div>`;
+  return h + `</div>`;
+}
+
 function viewSettings() {
   const s = S.settings;
   const fld = (k, label, step) => `<div><label for="s-${k}">${label}</label><input id="s-${k}" data-setting="${k}" inputmode="decimal" value="${s[k]}"></div>`;
@@ -1439,6 +1534,7 @@ function viewSettings() {
   <div class="card"><h2>Daily targets</h2>
     <div class="grid2">${fld('kcal', 'Calories (training day)')}${fld('rest', 'Rest-day reduction (kcal)')}${fld('p', 'Protein (g)')}${fld('c', 'Carbs (g)')}${fld('f', 'Fat (g)')}${fld('s', 'Saturated fat limit (g)')}${fld('fi', 'Fiber (g)')}${fld('w', 'Water (L)')}${fld('sw', 'Start weight (kg)')}${fld('gw', 'Goal weight (kg)')}</div>
     <div class="mute small" style="margin-top:8px">Rest days and Zone 2 days use the lower calorie target. Targets apply to all days, past and future.</div></div>
+  ${viewReminders()}
   <div class="card"><h2>Claude chat</h2>
     <label for="s-chat">Link to the chat the Ask Claude buttons open</label>
     <input id="s-chat" data-chat="1" inputmode="url" autocomplete="off" placeholder="https://claude.ai/chat/..." value="${esc(s.claudeChat || '')}">
@@ -1485,6 +1581,7 @@ function onClick(ev) {
   if (!el) return;
   const act = el.dataset.act, id = el.dataset.id, n = el.dataset.n;
   if (COACH_ACTS.has(act)) { coachAction(act, id); return; }
+  if (act === 'pushon' || act === 'pushoff' || act === 'pushtest') { pushAction(act); return; }
   if (act === 'tab') { ui.tab = id; closeAll(); render(); window.scrollTo(0, 0); if (id === 'coach' && coach.status === 'in') coachLoad(true); }
   else if (act === 'bodyadd') { ui.tab = 'today'; ui.date = today(); closeAll(); render(); const c = $('#body-card'); if (c) c.scrollIntoView({block:'start'}); }
   else if (act === 'day') { ui.date = addDays(ui.date, Number(n)); closeAll(); render(); }
@@ -1576,6 +1673,12 @@ function onChange(ev) {
     const v = f === 'weight' || BODY.some(([k]) => k === f) ? el.value.trim().replace(',', '.') : el.value;
     edit(ui.date, d => { d[f] = v; });
     if (f === 'train') render();
+  } else if (el.dataset.remind) {
+    setRemind(el.dataset.remind, {off:!el.checked});
+  } else if (el.dataset.remindat) {
+    const r = REMIND.find(q => q.id === el.dataset.remindat);
+    if (!/^\d\d:\d\d$/.test(el.value)) el.value = r.at;
+    setRemind(r.id, {at:el.value});
   } else if (el.dataset.chat) {
     const v = el.value.trim().replace(/[?#].*$/, '');
     if (v === '' || CHAT_RE.test(v)) { S.settings.claudeChat = v; save(); el.value = v; }
@@ -1610,6 +1713,7 @@ document.addEventListener('input', ev => {
   if (id && id.startsWith('ed-') && ui.ed) { ui.ed.v[id.slice(3)] = ev.target.value; return; }
   if (id && /^(wk-|cm-|wo-|t-name)/.test(id)) coach.draft[id] = ev.target.value;
 });
+if (location.hash === '#today') { ui.tab = 'today'; history.replaceState(null, '', './'); }
 render();
 
 /* midnight rollover: if the app stays open overnight, jump to the new day */
@@ -1630,6 +1734,11 @@ scheduleSync(300);
 
 if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
+  // A tapped reminder opens Today, whatever was on screen.
+  navigator.serviceWorker.addEventListener('message', ev => {
+    if (ev.data && ev.data.open === 'today') { ui.tab = 'today'; ui.date = today(); closeAll(); render(); window.scrollTo(0, 0); }
+  });
 }
+pushStart();
 window.__tracker = {S: () => S, Y: () => Y, sync, save, F, MEALS, analysis, totals, planItems, itemDone, ui, rebalance, mergeDay, dayState, kcalTarget, dayTargets}; // for tests
 })();

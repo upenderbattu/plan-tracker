@@ -46,11 +46,19 @@ type Plan struct {
 	Supplements []struct {
 		ID    string `json:"id"`
 		Label string `json:"l"`
+		At    string `json:"at"`   // when the plan has it; "wake" = on waking
+		Step  string `json:"step"` // the plan step it belongs to, a planItems() id
 	} `json:"supplements"`
+	// Reminders the server sends as notifications (push.go), with default times.
+	Reminders []struct {
+		ID string `json:"id"`
+		At string `json:"at"` // HH:MM, or "wake"
+	} `json:"reminders"`
 	NonVeg    []string           `json:"nonVeg"` // meat, fish, eggs
 	LightDays []string           `json:"lightDays"`
 	Defaults  map[string]float64 `json:"defaults"`
 	Week      []struct {
+		Wake      string `json:"wake"`
 		Shake     string `json:"shake"`
 		Train     string `json:"train"`
 		TrainAt   string `json:"trainAt"`
@@ -154,6 +162,12 @@ func loadPlan(staticDir string) (*Plan, error) {
 			if _, ok := p.Foods[b]; !ok {
 				return nil, fmt.Errorf("plan.json: period %q swaps in unknown food %q", q.Name, b)
 			}
+		}
+	}
+	for _, r := range p.Reminders {
+		_, ok := clockOn(time.Now(), r.At)
+		if r.ID != "weigh" && r.ID != "noon" && r.ID != "evening" || !ok && r.At != "wake" {
+			return nil, fmt.Errorf("plan.json: bad reminder %q at %q", r.ID, r.At)
 		}
 	}
 	for _, id := range p.NonVeg {

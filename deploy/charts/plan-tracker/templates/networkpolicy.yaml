@@ -1,6 +1,7 @@
 # Default deny, then only what the app needs:
 #  in:  Traefik -> 8080; Prometheus (namespace "monitoring", step 4) -> 9090
-#  out: DNS, and Postgres on 5432
+#  out: DNS, Postgres on 5432, and HTTPS to public addresses for the reminders
+#       (Apple, Google, Mozilla and Microsoft publish no small address list)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -31,3 +32,13 @@ spec:
         - podSelector:
             matchLabels: {cnpg.io/cluster: plan-db}
       ports: [{port: 5432}]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: # nothing private: cluster, VM network, Tailscale, cloud metadata
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+      ports: [{port: 443, protocol: TCP}]

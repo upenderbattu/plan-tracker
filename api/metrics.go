@@ -22,6 +22,10 @@ var (
 		Help:    "HTTP request latency by route.",
 		Buckets: []float64{.005, .01, .025, .05, .1, .25, .3, .5, 1, 2.5}, // .3 = the latency SLO threshold
 	}, []string{"route"})
+	pushSends = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "plantracker_push_sends_total",
+		Help: "Reminder notifications by result: ok, gone (device unsubscribed) or error.",
+	}, []string{"result"})
 )
 
 type statusRecorder struct {
