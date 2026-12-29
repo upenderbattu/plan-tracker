@@ -307,3 +307,27 @@ func TestMCPWeekReview(t *testing.T) {
 		t.Errorf("get_day_log marked_steps = %v", log["marked_steps"])
 	}
 }
+
+// A half-logged day is marked so averages can leave it out; your own say wins.
+func TestMCPReviewIncompleteDays(t *testing.T) {
+	e := setup(t)
+	e.login()
+	day := func(date, kcal, extra string) string {
+		return `{"date":"` + date + `","data":{"entries":[{"meal":"Lunch","name":"Food","k":` + kcal + `}],"supps":{}` + extra + `},"updatedAt":"2026-12-03T14:00:00Z"}`
+	}
+	// Target 2100, 1950 on light days; 60% is 1260 and 1170. Dec 2 is a Wednesday (Zone 2 in the plan).
+	days := strings.Join([]string{day("2026-11-27", "1200", ""), day("2026-11-28", "1300", ""), day("2026-11-30", "800", `,"full":"y"`),
+		day("2026-12-01", "2000", `,"full":"n"`), day("2026-12-02", "1200", ""), day("2026-12-03", "2000", "")}, ",")
+	e.do("POST", "/api/sync", `{"cursor":0,"days":[`+days+`]}`, nil)
+	r, errText := e.tool("get_week_review", map[string]any{})
+	if errText != "" {
+		t.Fatal(errText)
+	}
+	want := map[string]bool{"2026-11-27": true, "2026-11-28": false, "2026-11-29": false, "2026-11-30": false, "2026-12-01": true, "2026-12-02": false, "2026-12-03": true}
+	for _, d := range r["days"].([]any) {
+		d := d.(map[string]any)
+		if got := d["incomplete"] == true; got != want[d["date"].(string)] {
+			t.Errorf("%v incomplete = %v, want %v", d["date"], got, !got)
+		}
+	}
+}

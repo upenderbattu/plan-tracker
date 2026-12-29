@@ -209,7 +209,7 @@ async function sync() {
   if (changed || Y.status !== before || ui.tab === 'settings') render();
   if (syncAgain) { syncAgain = false; scheduleSync(500); }
 }
-const ui = {tab:'plan', date:today(), pick:null, mark:null, msg:'', fp:null};   // fp: the food picker while open
+const ui = {tab:'plan', date:today(), pick:null, mark:null, msg:'', fp:null, ed:null, cal:''};   // while open: fp the food picker, ed the food being changed, cal the month (YYYY-MM)
 
 // Your own body measurements live in the day log (synced like everything else),
 // apart from the trainees' (api/measurements.go). Weight has its own chart.
@@ -224,8 +224,22 @@ function totals(day) {
   for (const e of day.entries) for (const key in t) t[key] += e[key] || 0;
   return t;
 }
-function kcalTarget(day) {
-  return S.settings.kcal - (LIGHT_DAYS.includes(day.train) ? S.settings.rest : 0);
+// The day's training: what was logged, else what the plan has. It decides the
+// calorie target, everywhere.
+const trainingOf = d => getDay(d).train || WEEK[parse(d).getDay()].train;
+const isLight = d => LIGHT_DAYS.includes(trainingOf(d));
+const kcalTarget = d => S.settings.kcal - (isLight(d) ? S.settings.rest : 0);
+// How complete a day's food log is: '' nothing logged, 'open' today (still being
+// eaten), 'part' half-logged, 'full'. Only full days count in averages. A past day
+// under 60% of its calories is taken as half-logged; day.full ('y' or 'n') is
+// your own say. The connector follows the same rule (incomplete() in api/review.go).
+const FULL_MIN = .6;
+function dayState(d) {
+  const day = getDay(d);
+  if (!day.entries.length) return '';
+  if (d >= today()) return 'open';
+  if (day.full) return day.full === 'y' ? 'full' : 'part';
+  return totals(day).k < kcalTarget(d) * FULL_MIN ? 'part' : 'full';
 }
 function dayStats(d) {
   const day = S.days[d];
@@ -430,8 +444,8 @@ function setBreakfast(d, id) {
 // (by:'app', adj: why), which "Back to plan" undoes.
 const RB = {kcalOver:150, kcalUnder:250, protein:10, fiber:5};
 function dayTargets(d) {
-  const tr = getDay(d).train || WEEK[parse(d).getDay()].train, st = S.settings;
-  return {k:st.kcal - (LIGHT_DAYS.includes(tr) ? st.rest : 0), p:st.p, c:st.c, f:st.f, s:st.s, fi:st.fi};
+  const st = S.settings;
+  return {k:kcalTarget(d), p:st.p, c:st.c, f:st.f, s:st.s, fi:st.fi};
 }
 function rebalance(d) {
   const day = getDay(d), goal = dayTargets(d);
@@ -617,7 +631,7 @@ function viewPlan() {
   const missedN = trackable.filter(x => !itemDone(day, x) && missed(x)).length;
   const t = totals(day), kt = dayTargets(d).k;   // the planned training's target until training is logged
   const label = (isToday ? 'Today, ' : '') + parse(d).toLocaleDateString('en-US', {weekday:'long', month:'short', day:'numeric'});
-  let h = `<div class="row between" style="margin-bottom:10px"><button data-act="day" data-n="-1" aria-label="Previous day">‹</button><strong>${esc(label)}</strong><button data-act="day" data-n="1" aria-label="Next day">›</button></div>`;
+  let h = dateBar(label);
   h += `<div class="card"><div class="row between"><div><div class="mute small">${esc(w.train)}${w.rest ? ' · rest-day calories' : ''}</div><strong>${doneN} of ${trackable.length} done${missedN ? `, ${missedN} missed` : ''}</strong></div><div style="text-align:right"><strong>${fmt(t.k)} / ${fmt(kt)} kcal</strong><div class="mute small">${fmt(t.p)} / ${fmt(S.settings.p)} g protein</div></div></div>`;
   h += `<div class="bar" style="margin-top:10px"><i style="width:${Math.round(doneN / trackable.length * 100)}%"></i></div>`;
   if (per) h += `<div class="small mute" style="margin-top:8px">${esc(per.name)}: day ${Math.round((parse(d) - parse(per.from)) / 864e5) + 1} of ${Math.round((parse(per.to) - parse(per.from)) / 864e5) + 1}${per.wake ? ' · wake ' + esc(clock(per.wake)) : ''}${per.swap && per.swap.rice ? ' · no rice' : ''}</div>`;
@@ -749,9 +763,57 @@ function shopText() {
   return lines.join('\n');
 }
 
+// Changing a logged food: portion, numbers, name or meal. ui.ed is the draft:
+// {id, base name, x0/x portion at the start/now, from: macros at the start, v: typed text}.
+const PORTION = / × (½|1½|2|3)$/;
+function openEntry(e) {
+  const m = PORTION.exec(e.name), x = m ? +Object.keys(FRAC).find(k => FRAC[k] === m[1]) : 1;
+  const from = Object.fromEntries(MK.map(k => [k, +e[k] || 0]));
+  ui.ed = {id:e.id, x0:x, x, from, v:{name:e.name.replace(PORTION, ''), meal:e.meal, ...Object.fromEntries(MK.map(k => [k, String(r1(from[k]))]))}};
+}
+function viewEntryEdit(e) {
+  const ed = ui.ed, meals = [...new Set([...MEALS.map(m => m.name), 'Snack', 'Quick add', e.meal])];
+  const fld = (k, label) => `<div><label for="ed-${k}">${label}</label><input id="ed-${k}" inputmode="decimal" value="${esc(ed.v[k])}"></div>`;
+  return `<div class="fp"><label for="ed-name">Food</label><input id="ed-name" maxlength="120" value="${esc(ed.v.name)}">
+    <div class="small mute" style="margin-top:10px">Portion</div><div class="chips" style="margin-top:4px">` + [0.5, 1, 1.5, 2, 3].map(x =>
+      `<button class="chip${ed.x === x ? ' primary' : ''}" data-act="edport" data-n="${x}" aria-pressed="${ed.x === x}" aria-label="${x} portions">${FRAC[x]}</button>`).join('') + `</div>
+    <div class="grid3" style="margin-top:10px">${fld('k', 'kcal')}${fld('p', 'Protein g')}${fld('c', 'Carbs g')}${fld('f', 'Fat g')}${fld('s', 'Sat fat g')}${fld('fi', 'Fiber g')}</div>` +
+    (e.meal === 'Psyllium' ? '' : `<div style="margin-top:10px"><label for="ed-meal">Meal</label><select id="ed-meal">${meals.map(m => `<option${ed.v.meal === m ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></div>`) +
+    `${ed.err ? `<div class="badc small" style="margin-top:8px">${esc(ed.err)}</div>` : ''}<div class="row" style="margin-top:10px"><button class="primary grow" data-act="edsave">Save</button><button class="grow" data-act="edcancel">Cancel</button></div></div>`;
+}
+function saveEntry() {
+  const ed = ui.ed, out = {};
+  for (const k of MK) {
+    const raw = ed.v[k].trim().replace(',', '.'), v = raw === '' ? 0 : Number(raw);
+    if (!Number.isFinite(v) || v < 0) { ed.err = 'Use plain numbers, 0 or more.'; return; }
+    out[k] = v === r1(ed.from[k]) && ed.x === ed.x0 ? ed.from[k] : v;
+  }
+  if (!ed.v.name.trim()) { ed.err = 'Give the food a name.'; return; }
+  out.name = ed.v.name.trim() + (ed.x !== 1 ? ' × ' + FRAC[ed.x] : ''); out.meal = ed.v.meal;
+  edit(ui.date, d => { d.entries = d.entries.map(e => e.id === ed.id ? {...e, ...out} : e); });
+  ui.ed = null;
+}
+
+// The date bar of Plan and Today; tapping the date opens a month to jump to any day.
+function dateBar(label) {
+  let h = `<div class="row between" style="margin-bottom:10px"><button data-act="day" data-n="-1" aria-label="Previous day">‹</button><button class="datebtn" data-act="cal" aria-expanded="${!!ui.cal}"><strong>${esc(label)}</strong> <span class="mute" aria-hidden="true">▾</span></button><button data-act="day" data-n="1" aria-label="Next day">›</button></div>`;
+  if (!ui.cal) return h;
+  const first = ui.cal + '-01', start = mondayOf(first), WORD = {'':'nothing logged', open:'today', part:'incomplete', full:'logged'};
+  h += `<div class="card"><div class="row between"><button data-act="calmon" data-n="-1" aria-label="Previous month">‹</button><strong>${parse(first).toLocaleDateString('en-US', {month:'long', year:'numeric'})}</strong><button data-act="calmon" data-n="1" aria-label="Next month">›</button></div>
+    <div class="cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<span class="mute small">${x}</span>`).join('')}`;
+  for (let i = 0; i < 42; i++) {
+    const d = addDays(start, i);
+    if (i % 7 === 0 && i > 0 && d.slice(0, 7) > ui.cal) break;
+    if (d.slice(0, 7) !== ui.cal) { h += '<span></span>'; continue; }
+    const st = d > today() ? '' : dayState(d);
+    h += `<button data-act="goday" data-id="${d}" class="${d === ui.date ? 'on' : ''}${d === today() ? ' now' : ''}"${d === ui.date ? ' aria-current="date"' : ''} aria-label="${parse(d).toLocaleDateString('en-US', {month:'long', day:'numeric'})}${d > today() ? '' : ', ' + WORD[st]}">${+d.slice(8)}<i class="${st}"></i></button>`;
+  }
+  return h + `</div><div class="row between small mute" style="margin-top:8px"><span class="key"><i class="full"></i> logged &nbsp; <i class="part"></i> incomplete</span>${ui.date === today() ? '' : `<button data-act="goday" data-id="${today()}">Today</button>`}</div></div>`;
+}
+
 function viewToday() {
   const d = ui.date, day = getDay(d), t = totals(day), s = S.settings;
-  const kt = kcalTarget(day);
+  const kt = kcalTarget(d);
   const isToday = d === today();
   const dt = parse(d);
   const label = (isToday ? 'Today, ' : '') + dt.toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'});
@@ -761,16 +823,20 @@ function viewToday() {
   const le = S.lastExport ? (Date.now() - S.lastExport) / 864e5 : null;
   if (days >= 3 && !Y.last && (le === null || le > 14)) h += `<div class="note" style="margin-bottom:12px">Back up your data: Settings → Export backup. Your data is not on your server yet.</div>`;
 
-  h += `<div class="row between" style="margin-bottom:10px"><button data-act="day" data-n="-1" aria-label="Previous day">‹</button><strong>${esc(label)}</strong><button data-act="day" data-n="1" aria-label="Next day">›</button></div>`;
+  h += dateBar(label);
 
-  h += `<div class="card"><div class="row between"><div><div class="big">${fmt(t.k)}</div><div class="mute small">of ${fmt(kt)} kcal${LIGHT_DAYS.includes(day.train) ? ' (rest-day target)' : ''}</div></div><div style="text-align:right"><div class="big" style="font-size:26px">${fmt(Math.max(0, kt - t.k))}</div><div class="mute small">kcal left</div></div></div>`;
+  h += `<div class="card"><div class="row between"><div><div class="big">${fmt(t.k)}</div><div class="mute small">of ${fmt(kt)} kcal${isLight(d) ? ' (rest-day target)' : ''}</div></div><div style="text-align:right"><div class="big" style="font-size:26px">${fmt(Math.max(0, kt - t.k))}</div><div class="mute small">kcal left</div></div></div>`;
   h += bar('Protein', t.p, s.p, 'g');
   h += bar('Carbs', t.c, s.c, 'g');
   h += bar('Fat', t.f, s.f, 'g');
   h += bar('Saturated fat (limit)', t.s, s.s, 'g', {limit:true, d:1});
   h += bar('Fiber', t.fi, s.fi, 'g');
   h += bar('Water', day.water / 1000, s.w, 'L', {d:1});
-  h += `<div class="row" style="margin-top:10px"><button class="chip" data-act="water" data-n="250">+250 ml</button><button class="chip" data-act="water" data-n="500">+500 ml</button><button class="chip" data-act="water" data-n="-250">−250</button></div></div>`;
+  h += `<div class="row" style="margin-top:10px"><button class="chip" data-act="water" data-n="250">+250 ml</button><button class="chip" data-act="water" data-n="500">+500 ml</button><button class="chip" data-act="water" data-n="-250">−250</button></div>`;
+  const st = dayState(d);
+  if (st === 'part') h += `<div class="note" style="margin-top:10px"><strong>Incomplete day.</strong> Not counted in your averages. Add what is missing below, or:<div style="margin-top:8px"><button data-act="dayfull" data-id="y">That was all I ate</button></div></div>`;
+  if (st === 'full') h += `<div class="small mute" style="margin-top:10px">Counted in your averages. <button class="mbtn" data-act="dayfull" data-id="n">Mark as incomplete</button></div>`;
+  h += `</div>`;
 
   h += `<div class="card"><h2>Log a meal</h2>`;
   if (ui.fp && !ui.fp.step) h += viewPicker(true);
@@ -798,10 +864,11 @@ function viewToday() {
   h += `<div class="card"><h2>Logged</h2>`;
   if (!day.entries.length) h += `<div class="mute small">Nothing logged yet.</div>`;
   else {
-    let lastMeal = null;
-    for (const e of day.entries) {
-      if (e.meal !== lastMeal) { h += `<div class="meal">${esc(e.meal)}</div>`; lastMeal = e.meal; }
-      h += `<div class="entry"><span class="n">${esc(e.name)}</span><span class="mute small">${fmt(e.k)} kcal · ${fmt(e.p, 0)} g P</span><button class="x" data-act="del" data-id="${e.id}" aria-label="Remove">×</button></div>`;
+    h += `<div class="small mute">Tap a food to change it.</div>`;
+    for (const meal of new Set(day.entries.map(e => e.meal))) {
+      h += `<div class="meal">${esc(meal)}</div>`;
+      for (const e of day.entries.filter(q => q.meal === meal)) h += ui.ed && ui.ed.id === e.id ? viewEntryEdit(e) :
+        `<div class="entry"><button class="ent" data-act="ented" data-id="${esc(e.id)}"><span class="n">${esc(e.name)}</span><span class="mute small">${fmt(e.k)} kcal · ${fmt(e.p, 0)} g P</span></button><button class="x" data-act="del" data-id="${esc(e.id)}" aria-label="Remove ${esc(e.name)}">×</button></div>`;
     }
   }
   h += `</div>`;
@@ -814,7 +881,7 @@ function viewToday() {
     BODY.map(([k, name]) => `<div><label for="f-${k}">${k === 'waist' ? 'Waist at navel' : name} (cm)</label><input id="f-${k}" data-field="${k}" inputmode="decimal" value="${esc(day[k])}"></div>`).join('') + `</div>
     <div class="mute small" style="margin-top:8px">Weigh after the toilet, before water. Tape measurements weekly (Sunday); fill in only what you measured. Graphs are on the Progress tab.</div></div>`;
   h += `<div class="card"><h2>Training and notes</h2>
-    <div><label for="f-train">Training today</label><select id="f-train" data-field="train"><option value="">Not set</option>${TRAIN.map(x => `<option ${day.train === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+    <div><label for="f-train">Training today</label><select id="f-train" data-field="train"><option value="">Not logged (plan: ${esc(WEEK[dt.getDay()].train)})</option>${TRAIN.map(x => `<option ${day.train === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
     <div style="margin-top:10px"><label for="f-notes">Notes</label><textarea id="f-notes" data-field="notes">${esc(day.notes)}</textarea></div></div>`;
   return h;
 }
@@ -862,10 +929,11 @@ function analysis() {
   }
   a.msg = msg; a.cls = cls;
   // adherence over last 7 days
-  const rows = cur.map(d => { const ds = dayStats(d); return ds && ds.logged ? ds : null; }).filter(Boolean);
+  const rows = cur.filter(d => dayState(d) === 'full').map(dayStats);
+  a.left = cur.filter(d => ['open', 'part'].includes(dayState(d)));
   a.logged = rows.length;
-  a.kcal = avg(rows.map(r => r.t.k)); a.kcalT = avg(rows.map(r => kcalTarget(r.day))); a.p = avg(rows.map(r => r.t.p)); a.s = avg(rows.map(r => r.t.s)); a.fi = avg(rows.map(r => r.t.fi));
-  a.kcalOk = rows.filter(r => Math.abs(r.t.k - kcalTarget(r.day)) <= kcalTarget(r.day) * .1).length;
+  a.kcal = avg(rows.map(r => r.t.k)); a.kcalT = avg(rows.map(r => kcalTarget(r.d))); a.p = avg(rows.map(r => r.t.p)); a.s = avg(rows.map(r => r.t.s)); a.fi = avg(rows.map(r => r.t.fi));
+  a.kcalOk = rows.filter(r => Math.abs(r.t.k - kcalTarget(r.d)) <= kcalTarget(r.d) * .1).length;
   a.pOk = rows.filter(r => r.t.p >= s.p * .9).length;
   a.sOk = rows.filter(r => r.t.s <= s.s).length;
   a.train = cur.filter(d => { const t = getDay(d).train; return t && t !== 'Rest'; }).length;
@@ -902,7 +970,7 @@ function viewWeek() {
   h += `</div><div class="card"><h2>This week's rule</h2><div class="${a.cls}" style="font-weight:600">${esc(a.msg)}</div></div>`;
 
   h += `<div class="card"><h2>Last 7 days</h2>`;
-  if (!a.logged) h += `<div class="mute small">No meals logged in the last 7 days.</div>`;
+  if (!a.logged) h += `<div class="mute small">${a.left.length ? 'No complete day in the last 7 days yet.' : 'No meals logged in the last 7 days.'}</div>`;
   else {
     h += `<table><tr><th></th><th>Average</th><th>Target</th><th>Days OK</th></tr>
       <tr><td>Calories</td><td>${fmt(a.kcal)}</td><td>${fmt(a.kcalT)}</td><td>${a.kcalOk}/${a.logged}</td></tr>
@@ -911,6 +979,8 @@ function viewWeek() {
       <tr><td>Fiber g</td><td>${fmt(a.fi)}</td><td>${fmt(s.fi)}</td><td></td></tr></table>
       <div class="small mute" style="margin-top:6px">Days OK: calories within ±10%, protein at least 90% of target, saturated fat under the limit.</div>`;
   }
+  if (a.left.length) h += `<div class="small" style="margin-top:10px">Not counted: ` + a.left.map(d =>
+    `<button class="mbtn" data-act="goday" data-id="${d}">${d === end ? 'today (not over yet)' : `${parse(d).toLocaleDateString('en-US', {month:'short', day:'numeric'})} (incomplete, ${fmt(totals(getDay(d)).k)} kcal)`}</button>`).join(', ') + `</div>`;
   h += `<div class="grid2" style="margin-top:12px"><div><div class="mute small">Sessions trained</div><strong>${a.train} (plan: 7)</strong></div><div><div class="mute small">Supplement checklist</div><strong>${a.supp === null ? '–' : a.supp + '%'}</strong></div></div></div>`;
 
   h += viewBody();
@@ -935,7 +1005,7 @@ function viewWeek() {
   const list = lastDays(14, end).reverse();
   for (const d of list) {
     const day = getDay(d), t = totals(day);
-    h += `<tr><td>${d.slice(5)}</td><td>${day.entries.length ? fmt(t.k) : '–'}</td><td>${day.entries.length ? fmt(t.p) : '–'}</td><td>${day.entries.length ? fmt(t.s, 1) : '–'}</td><td>${esc(day.weight || '–')}</td></tr>`;
+    h += `<tr><td><button class="mbtn" data-act="goday" data-id="${d}">${d.slice(5)}</button></td><td>${dayState(d) === 'part' ? '<span class="mute">incomplete</span> ' : ''}${day.entries.length ? fmt(t.k) : '–'}</td><td>${day.entries.length ? fmt(t.p) : '–'}</td><td>${day.entries.length ? fmt(t.s, 1) : '–'}</td><td>${esc(day.weight || '–')}</td></tr>`;
   }
   h += `</table></div>`;
   return h;
@@ -1390,7 +1460,7 @@ function render() {
   let body = ui.tab === 'plan' ? viewPlan() : ui.tab === 'today' ? viewToday() : ui.tab === 'week' ? viewWeek() : ui.tab === 'coach' ? viewCoach() : ui.tab === 'shop' ? viewShop() : viewSettings();
   app.innerHTML = body + `<nav><button data-act="tab" data-id="plan" class="${ui.tab === 'plan' || ui.tab === 'shop' ? 'on' : ''}">Plan</button><button data-act="tab" data-id="today" class="${ui.tab === 'today' ? 'on' : ''}">Today</button><button data-act="tab" data-id="week" class="${ui.tab === 'week' ? 'on' : ''}">Progress</button><button data-act="tab" data-id="coach" class="${ui.tab === 'coach' ? 'on' : ''}">Coach</button><button data-act="tab" data-id="settings" class="${ui.tab === 'settings' ? 'on' : ''}">Settings</button></nav>`;
   window.scrollTo(0, scroll);
-  if (keep && (keep.startsWith('qa-') || keep.startsWith('mn-') || keep.startsWith('wk-') || keep.startsWith('cm-') || keep.startsWith('wo-') || keep === 't-name')) { const el = document.getElementById(keep); if (el) el.focus(); }
+  if (keep && (keep.startsWith('qa-') || keep.startsWith('mn-') || keep.startsWith('wk-') || keep.startsWith('cm-') || keep.startsWith('wo-') || keep === 't-name' || keep.startsWith('ed-'))) { const el = document.getElementById(keep); if (el) el.focus(); }
 }
 
 /* ---------- actions ---------- */
@@ -1409,14 +1479,23 @@ function addFoods(ids, mealName, src) {
   });
 }
 
+function closeAll() { ui.pick = null; ui.mark = null; ui.fp = null; ui.ed = null; ui.cal = ''; }
 function onClick(ev) {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
   const act = el.dataset.act, id = el.dataset.id, n = el.dataset.n;
   if (COACH_ACTS.has(act)) { coachAction(act, id); return; }
-  if (act === 'tab') { ui.tab = id; ui.pick = null; ui.mark = null; ui.fp = null; render(); window.scrollTo(0, 0); if (id === 'coach' && coach.status === 'in') coachLoad(true); }
-  else if (act === 'bodyadd') { ui.tab = 'today'; ui.date = today(); render(); const c = $('#body-card'); if (c) c.scrollIntoView({block:'start'}); }
-  else if (act === 'day') { ui.date = addDays(ui.date, Number(n)); ui.pick = null; ui.mark = null; ui.fp = null; render(); }
+  if (act === 'tab') { ui.tab = id; closeAll(); render(); window.scrollTo(0, 0); if (id === 'coach' && coach.status === 'in') coachLoad(true); }
+  else if (act === 'bodyadd') { ui.tab = 'today'; ui.date = today(); closeAll(); render(); const c = $('#body-card'); if (c) c.scrollIntoView({block:'start'}); }
+  else if (act === 'day') { ui.date = addDays(ui.date, Number(n)); closeAll(); render(); }
+  else if (act === 'goday') { ui.date = id; if (ui.tab !== 'plan') ui.tab = 'today'; closeAll(); render(); window.scrollTo(0, 0); }
+  else if (act === 'cal') { ui.cal = ui.cal ? '' : ui.date.slice(0, 7); render(); }
+  else if (act === 'calmon') { const [y, m] = ui.cal.split('-').map(Number); ui.cal = ymd(new Date(y, m - 1 + Number(n), 1)).slice(0, 7); render(); }
+  else if (act === 'dayfull') { edit(ui.date, d => { d.full = id; }); render(); }
+  else if (act === 'ented') { const e = getDay(ui.date).entries.find(q => q.id === id); if (e) openEntry(e); render(); }
+  else if (act === 'edport') { const ed = ui.ed; ed.x = Number(n); for (const k of MK) ed.v[k] = String(r1(ed.from[k] / ed.x0 * ed.x)); render(); }
+  else if (act === 'edsave') { saveEntry(); render(); }
+  else if (act === 'edcancel') { ui.ed = null; render(); }
   else if (act === 'bfopt') { setBreakfast(ui.date, id); ui.pick = null; render(); }
   else if (act === 'addopt') { const o = OPTS.find(q => q.id === id); ui.pick = null; if (o) addFoods(o.foods, BF.name); render(); }
   else if (act === 'rbapply') { applyRebalance(ui.date); render(); }
@@ -1528,6 +1607,7 @@ document.addEventListener('change', onChange);
 document.addEventListener('input', ev => {
   const id = ev.target && ev.target.id;
   if (id === 'fp-q' && ui.fp) { ui.fp.q = ev.target.value; const r = document.getElementById('fp-res'); if (r) r.innerHTML = fpResults(); return; }
+  if (id && id.startsWith('ed-') && ui.ed) { ui.ed.v[id.slice(3)] = ev.target.value; return; }
   if (id && /^(wk-|cm-|wo-|t-name)/.test(id)) coach.draft[id] = ev.target.value;
 });
 render();
@@ -1551,5 +1631,5 @@ scheduleSync(300);
 if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-window.__tracker = {S: () => S, Y: () => Y, sync, save, F, MEALS, analysis, totals, planItems, itemDone, ui, rebalance, mergeDay}; // for tests
+window.__tracker = {S: () => S, Y: () => Y, sync, save, F, MEALS, analysis, totals, planItems, itemDone, ui, rebalance, mergeDay, dayState, kcalTarget, dayTargets}; // for tests
 })();

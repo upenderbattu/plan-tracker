@@ -101,6 +101,37 @@ else {
   check(graphs(app.el('app').innerHTML) === 0, 'progress: a graph from a single measurement');
   delete days['2026-12-06']; delete days['2026-12-13'];
 
+  // One calorie target per day everywhere: the plan's rest day counts until
+  // training is logged. Half-logged days and today stay out of the averages.
+  const back = n => ymd(new Date(new Date().setHours(12) - n * 864e5));
+  const food = k => ({entries:[{id:'e1', meal:'Lunch', name:'Dal × 2', k, p:20, c:30, f:4, s:1, fi:6, src:'lib:dal'}], supps:{}, water:0, train:'', notes:'', marks:{}});
+  const wed = [1, 2, 3, 4, 5, 6, 7].map(back).find(d => new Date(d + 'T12:00').getDay() === 3), base = T.S().settings;
+  check(T.kcalTarget(wed) === base.kcal - base.rest && T.dayTargets(wed).k === T.kcalTarget(wed), 'planned rest day: target is not the rest-day one');
+  days[wed] = {...food(500), train:'CrossFit'}; check(T.kcalTarget(wed) === base.kcal, 'logged training does not win over the plan'); delete days[wed];
+  days[back(0)] = food(900); days[back(1)] = food(1950); days[back(2)] = food(700);
+  let an = T.analysis();
+  check(an.logged === 1 && an.kcal === 1950 && an.left.length === 2, `averages: counted ${an.logged} days, average ${an.kcal}`);
+  app.click({act:'tab', id:'week'}); shows('progress with incomplete days', ['Not counted', 'incomplete, 700 kcal', 'today (not over yet)'], []);
+  app.click({act:'goday', id:back(2)}); shows('incomplete day', ['Incomplete day.'], []);
+  app.click({act:'dayfull', id:'y'}); check(T.dayState(back(2)) === 'full' && T.analysis().logged === 2, 'marking a day complete has no effect');
+  app.click({act:'dayfull', id:'n'}); check(T.dayState(back(2)) === 'part', 'marking a day incomplete has no effect');
+
+  // Changing a logged food: portion scales the numbers, cancel changes nothing.
+  const e1 = () => days[back(2)].entries[0];
+  app.click({act:'ented', id:'e1'}); shows('edit a food', ['ed-name', 'value="Dal"', 'value="700"'], []);
+  app.click({act:'edport', n:'1'}); app.click({act:'edcancel'}); check(e1().k === 700, 'cancel changed the food');
+  app.click({act:'ented', id:'e1'}); app.click({act:'edport', n:'1'}); app.click({act:'edsave'});
+  check(e1().k === 350 && e1().p === 10 && e1().name === 'Dal' && e1().id === 'e1' && e1().src === 'lib:dal', 'half the portion: ' + JSON.stringify(e1()));
+  app.click({act:'ented', id:'e1'}); T.ui.ed.v.k = 'abc'; app.click({act:'edsave'}); check(T.ui.ed && e1().k === 350, 'a bad number was saved');
+  T.ui.ed.v.k = '410,5'; T.ui.ed.v.meal = 'Dinner'; app.click({act:'edsave'}); check(e1().k === 410.5 && e1().meal === 'Dinner', 'typed numbers: ' + JSON.stringify(e1()));
+
+  // The month: every day once, and a tap goes there.
+  T.ui.date = '2026-02-10'; app.click({act:'cal'}); draw('calendar');
+  check((html().match(/data-act="goday" data-id="2026-02-/g) || []).length === 28, 'calendar: February 2026 does not have 28 days');
+  app.click({act:'calmon', n:'-1'}); app.click({act:'calmon', n:'-1'}); check(T.ui.cal === '2025-12', 'calendar: two months back from 2026-02 is ' + T.ui.cal);
+  app.click({act:'goday', id:'2025-12-31'}); check(T.ui.date === '2025-12-31' && !T.ui.cal, 'calendar: a tap does not open the day');
+  for (const n of [0, 1, 2]) delete days[back(n)];
+
   // 3. The app and the Claude connector (dayPlan in api/plan.go) agree on each
   //    day: which meals, when, which foods, and what one tap logs.
   const NAMES = Object.fromEntries(T.MEALS.map(m => [m.id, m.name]));

@@ -94,6 +94,17 @@ button.tag{min-height:0;border:none;cursor:pointer;font:inherit;font-size:11px;f
 .pi.done .ing{opacity:.6}
 .how{margin-top:4px}
 .how summary{cursor:pointer;color:var(--mute)}
+button.ent{flex:1;display:flex;align-items:center;gap:6px;text-align:left;border:none;background:none;padding:4px 0;min-width:0}
+button.datebtn{border:none;background:none}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-top:8px;text-align:center}
+.cal button{border:none;background:none;padding:4px 0;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border-radius:10px;line-height:1.2}
+.cal button.now{font-weight:700;color:var(--brand)}
+.cal button.on{background:var(--brand);color:var(--brand-ink)}
+.cal i,.key i{width:7px;height:7px;border-radius:50%;border:1.5px solid transparent;display:inline-block}
+.cal i.full,.cal i.open,.key i.full{background:var(--brand);border-color:var(--brand)}
+.cal i.part,.key i.part{border-color:var(--warn)}
+.cal .on i.full,.cal .on i.open{background:var(--brand-ink);border-color:var(--brand-ink)}
+.cal .on i.part{border-color:var(--brand-ink)}
 button.mbtn{font-size:13px;padding:4px 0;min-height:0;border:none;background:none;color:var(--mute);text-decoration:underline}
 .mnote-in{margin-top:8px}
 .pi .grow>button.x{margin-right:18px}

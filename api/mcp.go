@@ -254,6 +254,7 @@ type appDay struct {
 	Train  string              `json:"train"`
 	Notes  string              `json:"notes"`
 	Marks  map[string]itemMark `json:"marks"`
+	Full   string              `json:"full"` // "y" or "n": the user's say on whether the food log is complete
 }
 
 func str(v any) string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 )
@@ -79,6 +80,7 @@ type ReviewDay struct {
 	PlannedTraining string       `json:"planned_training"`
 	LoggedTraining  string       `json:"logged_training,omitempty"`
 	Logged          bool         `json:"logged"`
+	Incomplete      bool         `json:"incomplete,omitempty"` // today, or a half-logged day: not for averages
 	Totals          Macros       `json:"totals"`
 	Planned         Macros       `json:"planned_totals"`
 	Meals           []ReviewMeal `json:"meals"`
@@ -108,7 +110,7 @@ func (a *App) toolWeekReview(ctx context.Context, in dateArg) (ReviewOut, error)
 	out := ReviewOut{To: end.Format(dateLayout), MissedCounts: map[string]int{}, Targets: tg}
 	for i := 6; i >= 0; i-- {
 		t := end.AddDate(0, 0, -i)
-		rd, err := a.reviewDay(ctx, t, out.MissedCounts)
+		rd, err := a.reviewDay(ctx, t, tg, out.MissedCounts)
 		if err != nil {
 			return ReviewOut{}, err
 		}
@@ -118,7 +120,30 @@ func (a *App) toolWeekReview(ctx context.Context, in dateArg) (ReviewOut, error)
 	return out, nil
 }
 
-func (a *App) reviewDay(ctx context.Context, t time.Time, counts map[string]int) (ReviewDay, error) {
+// incomplete tells whether a logged day should be left out of averages: today,
+// or a day under 60% of its calorie target unless the user said it is complete.
+// Mirrors dayState() in site/app.js.
+func (a *App) incomplete(d appDay, date, planned string, kcal float64, tg TargetsOut) bool {
+	if len(d.Entries) == 0 {
+		return false
+	}
+	if date >= a.today().Format(dateLayout) {
+		return true
+	}
+	if d.Full != "" {
+		return d.Full != "y"
+	}
+	training, target := d.Train, tg.Kcal
+	if training == "" {
+		training = planned
+	}
+	if slices.Contains(tg.LightDays, training) {
+		target -= tg.LightDayCut
+	}
+	return kcal < target*0.6
+}
+
+func (a *App) reviewDay(ctx context.Context, t time.Time, tg TargetsOut, counts map[string]int) (ReviewDay, error) {
 	ds := t.Format(dateLayout)
 	raw, changes, _, err := a.store.DayLog(ctx, ds)
 	if err != nil {
@@ -141,6 +166,7 @@ func (a *App) reviewDay(ctx context.Context, t time.Time, counts map[string]int)
 		mm.add(m)
 		byMeal[e.Meal] = mm
 	}
+	rd.Incomplete = a.incomplete(d, ds, dp.Training, rd.Totals.Kcal, tg)
 	rd.Totals = rd.Totals.rounded()
 	rd.Logged = len(d.Entries) > 0
 	rd.LoggedTraining, rd.Weight, rd.Notes = d.Train, str(d.Weight), clean(d.Notes, 1000)
@@ -189,5 +215,5 @@ func (a *App) reviewDay(ctx context.Context, t time.Time, counts map[string]int)
 // weekReviewHint is added to the connector instructions.
 const weekReviewHint = `For a weekly review, call get_week_review: per day it shows each meal as eaten, ` +
 	`partly, missed or not_logged, Upen's notes on why, other missed steps and ` +
-	`supplements not taken. Summarize patterns (what keeps getting missed and why), ` +
+	`supplements not taken. Leave days marked incomplete (today, or half-logged) out of averages. Summarize patterns (what keeps getting missed and why), ` +
 	`then propose concrete changes for the coming days and ask before calling set_meal.`
