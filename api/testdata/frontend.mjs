@@ -17,8 +17,8 @@ const answer = (status, body) => ({status, ok:status >= 200 && status < 300, hea
 // and listens on document. fetch goes to `routes(method, path)`.
 function browser(pathname, routes) {
   const els = {}, listeners = {}, store = {};
-  const el = id => els[id] || (els[id] = {id, innerHTML:'', textContent:'', value:'', className:'', dataset:{}, style:{},
-    addEventListener() {}, focus() {}, select() {}, scrollIntoView() {}});
+  const el = id => els[id] || (els[id] = {id, innerHTML:'', textContent:'', value:'', className:'', dataset:{}, style:{}, on:{},
+    addEventListener(type, fn) { this.on[type] = fn; }, focus() {}, select() {}, scrollIntoView() {}});
   const on = (type, fn) => (listeners[type] = listeners[type] || []).push(fn);
   const location = {pathname, origin:'https://example.test', protocol:'https:', hash:'', search:'', href:'https://example.test' + pathname};
   const w = {
@@ -34,6 +34,7 @@ function browser(pathname, routes) {
   w.window = w; w.self = w; w.globalThis = w;
   return {w, el, click:data => { const t = {dataset:data}; t.closest = () => t; for (const fn of listeners.click || []) fn({target:t, preventDefault() {}}); },
     type:(id, value) => { for (const fn of listeners.input || []) fn({target:{id, value}}); },
+    tap:data => { const t = {dataset:data}; t.closest = () => t; el('app').on.click({target:t}); },   // t.js listens on #app
     change:(data, props) => { for (const fn of listeners.change || []) fn({target:{dataset:data, files:[], ...props}}); }};
 }
 const run = (b, file) => { for (const f of ['chart.js', file]) vm.runInNewContext(read(f), b.w, {filename:'site/' + f}); };
@@ -61,6 +62,7 @@ const app = browser('/', (method, url) => {
   if (p === '/api/share') return answer(200, {path:'/w/x'});
   if (p === '/api/flags') return answer(200, flags);
   if (p === '/api/trainees') return answer(200, {trainees:[{id:1, name:'Test Person', username:'test', pilot:true, disabled:false, createdAt:T1 + 'T12:00:00Z'}]});
+  if (p === '/api/trainees/1' && method === 'PATCH') return answer(400, {error:'that is not a Claude chat link, it looks like https://claude.ai/chat/ followed by a long id'});
   if (p === '/api/done') return answer(200, {done:[{date:T1, traineeId:1, name:'Test Person', done:true, note:'felt good'}]});
   if (p === '/api/trainees/1/measurements') return answer(200, {measurements:[{date:T0, weightKg:79}, {date:T1, weightKg:80}]});
   return answer(503, {error:'not in this test'});
@@ -90,6 +92,8 @@ else {
   app.click({act:'wsub', id:'admin'}); await settle(); shows('coach admin', ['Shared link', 'Log out'], ['Next 14 days', 'Add a person']);
   app.click({act:'wsub', id:'people'}); await settle(); shows('coach people', ['Test Person', '1 of 2 done', 'Add a person'], ['Next 14 days', 'Shared link']);
   app.click({act:'wmopen', id:'1'}); await settle(); shows('coach person', ['1 of 2', 'felt good', 'class="pt-chart"', '79 kg', 'Reset password'], ['Next 14 days', 'Add a person']);
+  check(html().includes('cm-claude'), 'coach person: no Claude link field');
+  app.el('cm-claude').value = 'x'; app.click({act:'wtclaude', id:'1'}); await settle(); shows('coach claude link', ['it looks like https://claude.ai/chat/'], []);
   app.click({act:'wmadd'}); await settle(); shows('coach add measurement', ['cm-weightKg'], ['class="pt-chart"']);
   app.click({act:'wmclose'}); await settle(); shows('coach back to people', ['Add a person'], []);
 
@@ -263,19 +267,28 @@ else {
 // 4. Trainee page: a used or expired invite link leads to the login form, or
 //    straight to the workout for someone still logged in.
 const trainee = async (loggedIn, inviteStatus) => {
-  const b = browser('/t/invite/abc', (method, url) => {
+  const b = browser('/t/invite/abc', (method, url, opt) => {
     if (url.startsWith('/api/t/invite/')) return answer(inviteStatus, inviteStatus === 200 ? {name:'Test Person'} : {error:'this invite link has expired or was already used'});
     if (url === '/api/t/today') return loggedIn ? answer(200, {name:'Test Person', date:'2026-12-22', today:null, workout:null, history:[], team:[], features:{}}) : answer(401, {error:'log in'});
+    if (url === '/api/t/claude-chat') return answer(200, JSON.parse(opt.body));
     return answer(404, {error:'not found'});
   });
   run(b, 't.js');
   await settle();
-  return {html:b.el('app').innerHTML, path:b.w.location.pathname};
+  return {b, html:b.el('app').innerHTML, path:b.w.location.pathname};
 };
 let t = await trainee(false, 404);
 check(t.html.includes('id="login"') && t.html.includes('already used') && t.path === '/t', `used invite, logged out: expected the login form, got ${t.path} ${t.html.slice(0, 300)}`);
 t = await trainee(true, 404);
 check(t.html.includes('Test Person') && !t.html.includes('id="login"') && t.path === '/t', `used invite, logged in: expected the workout page, got ${t.path} ${t.html.slice(0, 300)}`);
+// Food log: no link yet = how to start; a saved link = buttons that open it.
+{
+  const html = () => t.b.el('app').innerHTML, chat = 'https://claude.ai/chat/01234567-89ab-cdef-0123-456789abcdef';
+  check(t.html.includes('Start a food chat') && t.html.includes('claude.ai/new?q=') && !/undefined|NaN/.test(t.html), 'food log: no way to start');
+  t.b.el('chat').value = chat; t.b.tap({act:'chatsave'}); await settle();
+  check((html().match(new RegExp(`href="${chat}"`, 'g')) || []).length === 4 && !html().includes('id="chat"'), 'food log: link not used after saving');
+  t.b.tap({act:'chatedit'}); check(html().includes(`value="${chat}"`), 'food log: link cannot be changed');
+}
 t = await trainee(false, 200);
 check(t.html.includes('id="inv"'), `new invite: expected the sign-up form, got ${t.html.slice(0, 300)}`);
 

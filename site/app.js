@@ -1122,7 +1122,7 @@ const coach = {status:'unknown', workouts:{}, share:null, editing:null, msg:'', 
   sub:'work', meas:null, inCard:false, seq:0};   // sub: work | people | admin; meas: the person open on People {id, name, list, edit, form}; inCard: show msg in the measurements card
 const COACH_ACTS = new Set(['wretry', 'wlogin', 'wlogout', 'wedit', 'wcancel', 'wcopy', 'wsave', 'wdel', 'wsharecopy', 'wsharerotate',
   'wflag', 'wtadd', 'wtinvite', 'wtpilot', 'wtdisable', 'wtcopy', 'wtclose', 'wkopen', 'wkweek', 'wksave', 'wkclose',
-  'wsub', 'wmflag', 'wmopen', 'wmclose', 'wmadd', 'wmcancel', 'wmsave', 'wmedit', 'wmdel', 'wtexport', 'wtdelete']);
+  'wsub', 'wmflag', 'wmopen', 'wmclose', 'wmadd', 'wmcancel', 'wmsave', 'wmedit', 'wmdel', 'wtexport', 'wtdelete', 'wtclaude']);
 
 async function api(method, path, body) {
   const opt = {method, headers:{}, credentials:'same-origin'};
@@ -1268,7 +1268,12 @@ function viewPerson(top) {
     <div class="grid2">${t.disabled ? '' : `<button data-act="wtinvite" data-id="${t.id}">${t.username ? 'Reset password' : 'New invite link'}</button>`}
     <button data-act="wtexport" data-id="${t.id}">Export data</button>
     <button data-act="wtdisable" data-id="${t.id}"${t.disabled ? '' : ' style="color:var(--bad)"'}>${t.disabled ? 'Enable' : 'Disable'}</button>
-    ${t.disabled ? `<button style="color:var(--bad)" data-act="wtdelete" data-id="${t.id}">Delete for good</button>` : ''}</div></div>`;
+    ${t.disabled ? `<button style="color:var(--bad)" data-act="wtdelete" data-id="${t.id}">Delete for good</button>` : ''}</div></div>
+    <div class="card"><h2>Food log with Claude</h2>
+    <label for="cm-claude">Link to ${esc(t.name)}'s Claude chat</label><input id="cm-claude" inputmode="url" autocomplete="off" placeholder="https://claude.ai/chat/..." value="${esc(wkVal('cm-claude', t.claudeChat || ''))}">
+    <button class="full" data-act="wtclaude" data-id="${t.id}" style="margin-top:8px">Save link</button>
+    ${coach.meas.chatMsg ? `<div class="small" role="status" style="margin-top:8px">${esc(coach.meas.chatMsg)}</div>` : ''}
+    <div class="small mute" style="margin-top:8px">It has to be a chat in their own Claude account; a link to one of yours won't open for them. They can also add it themselves on their page. What they log stays in that chat, you don't see it here.</div></div>`;
 }
 
 const MFIELDS = [['weightKg', 'Weight', 'kg'], ['chestCm', 'Chest', 'cm'], ['waistCm', 'Waist', 'cm'], ['hipsCm', 'Hips', 'cm'], ['armCm', 'Arm', 'cm'], ['thighCm', 'Thigh', 'cm']];
@@ -1435,6 +1440,15 @@ async function coachAction(act, id) {
     if (!r.ok) { coach.msg = (r.data && r.data.error) || 'Could not make a link.'; return render(); }
     coach.invite = {name:r.data.trainee.name, path:r.data.invitePath};
     return coachLoad();
+  }
+  if (act === 'wtclaude') {
+    const t = coach.trainees.find(x => String(x.id) === id), at = coach.meas;
+    if (!t || !at) return;
+    const r = await api('PATCH', `/api/trainees/${id}`, {claudeChat:$('#cm-claude').value});
+    if (r.status === 401) { coach.status = 'login'; return render(); }
+    at.chatMsg = r.ok ? (r.data.claudeChat ? 'Saved. It is on their page now.' : 'Link removed.') : ((r.data && r.data.error) || 'Could not save.');
+    if (r.ok) { Object.assign(t, r.data); delete coach.draft['cm-claude']; }
+    return render();
   }
   if (act === 'wtpilot' || act === 'wtdisable') {
     const t = coach.trainees.find(x => String(x.id) === id);

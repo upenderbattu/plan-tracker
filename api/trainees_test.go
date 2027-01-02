@@ -418,3 +418,58 @@ func TestTraineeExportAndDelete(t *testing.T) {
 		t.Fatalf("the other trainee after the delete = %d, want 200", code)
 	}
 }
+
+// A trainee's Claude chat link: set by them or the coach, seen by nobody else,
+// and never anything but a claude.ai chat (the page makes it a link to tap).
+func TestTraineeClaudeChat(t *testing.T) {
+	e := setup(t)
+	e.login()
+	e.setFlag("on")
+	ravi, sam := e.invite("Ravi"), e.invite("Sam")
+	rb, _ := e.accept(ravi, "ravi", "a long password")
+	sb, _ := e.accept(sam, "sam", "a long password")
+	const chat = "https://claude.ai/chat/01234567-89ab-cdef-0123-456789abcdef"
+	path := "/api/trainees/" + itoa(ravi.Trainee.ID)
+	see := func(b *testEnv) string {
+		t.Helper()
+		var v struct{ ClaudeChat *string }
+		if code := b.do("GET", "/api/t/today", "", &v); code != 200 || v.ClaudeChat == nil {
+			t.Fatalf("today = %d, claudeChat %v", code, v.ClaudeChat)
+		}
+		return *v.ClaudeChat
+	}
+	if got := see(rb); got != "" {
+		t.Fatalf("link before any = %q", got)
+	}
+	for _, bad := range []string{"javascript:alert(1)", "http://claude.ai/chat/01234567-89ab-cdef-0123-456789abcdef",
+		"https://claude.ai.evil.test/chat/01234567-89ab-cdef-0123-456789abcdef", "https://claude.ai/chat/short", chat + `\" onclick=\"x`, chat + `\nx`} {
+		if c1, c2 := rb.do("PUT", "/api/t/claude-chat", `{"claudeChat":"`+bad+`"}`, nil), e.do("PATCH", path, `{"claudeChat":"`+bad+`"}`, nil); c1 != 400 || c2 != 400 {
+			t.Errorf("%q = %d, %d, want 400", bad, c1, c2)
+		}
+	}
+	if code := rb.do("PUT", "/api/t/claude-chat", `{"claudeChat":" `+chat+`/?ref=x#y "}`, nil); code != 200 || see(rb) != chat {
+		t.Fatalf("own link = %d, %q", code, see(rb))
+	}
+	if see(sb) != "" || strings.Contains(rawGet(t, sb, "/api/t/today"), chat) {
+		t.Fatal("another trainee sees the link")
+	}
+	// Other changes by the coach leave it alone; the export has it.
+	var tr Trainee
+	if e.do("PATCH", path, `{"pilot":true}`, &tr); tr.Chat != chat || !strings.Contains(rawGet(t, e, path+"/export"), chat) {
+		t.Fatalf("after another change: %+v", tr)
+	}
+	if code := e.do("PATCH", path, `{"claudeChat":""}`, nil); code != 200 || see(rb) != "" {
+		t.Fatalf("coach removes it = %d, %q", code, see(rb))
+	}
+	if code := e.do("PATCH", path, `{"claudeChat":"`+chat+`"}`, nil); code != 200 || see(rb) != chat {
+		t.Fatalf("coach sets it = %d, %q", code, see(rb))
+	}
+	for _, b := range []*testEnv{sb, e.newBrowser()} {
+		if code := b.do("PATCH", path, `{"claudeChat":""}`, nil); code != 401 {
+			t.Errorf("PATCH without coach login = %d, want 401", code)
+		}
+	}
+	if code := e.newBrowser().do("PUT", "/api/t/claude-chat", `{"claudeChat":""}`, nil); code != 401 {
+		t.Errorf("PUT logged out = %d, want 401", code)
+	}
+}

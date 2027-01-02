@@ -40,6 +40,10 @@ const (
 
 var usernameRE = regexp.MustCompile(`^[a-z0-9._-]{3,30}$`)
 
+// A Claude chat's address. Anything else is refused: the page turns it into a
+// link the trainee taps.
+var chatRE = regexp.MustCompile(`^https://claude\.ai/chat/[0-9a-f-]{36}$`)
+
 // dummyHash is compared against when a username does not exist, so a login
 // for an unknown name takes as long as one with a wrong password.
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("no such user, constant time"), bcrypt.DefaultCost)
@@ -52,6 +56,7 @@ type Trainee struct {
 	Pilot     bool      `json:"pilot"`
 	Disabled  bool      `json:"disabled"`
 	Invite    bool      `json:"invitePending"`
+	Chat      string    `json:"claudeChat"` // their own Claude chat for logging food, or ""
 	CreatedAt time.Time `json:"createdAt"`
 }
 
@@ -60,6 +65,7 @@ type traineeSession struct {
 	ID    int64
 	Name  string
 	Pilot bool
+	Chat  string // set by TraineeBySession only
 }
 
 // DoneMark is one trainee's "done" and note for one day.
@@ -98,11 +104,11 @@ func (s *Store) SetFlag(ctx context.Context, name, state string) error {
 }
 
 const traineeCols = `t.id, t.name, t.username, t.pilot, t.disabled_at IS NOT NULL,
-	EXISTS (SELECT 1 FROM trainee_invites i WHERE i.trainee_id = t.id AND i.expires_at > now()), t.created_at`
+	EXISTS (SELECT 1 FROM trainee_invites i WHERE i.trainee_id = t.id AND i.expires_at > now()), t.claude_chat, t.created_at`
 
 func scanTrainee(row pgx.Row) (Trainee, error) {
 	var t Trainee
-	err := row.Scan(&t.ID, &t.Name, &t.Username, &t.Pilot, &t.Disabled, &t.Invite, &t.CreatedAt)
+	err := row.Scan(&t.ID, &t.Name, &t.Username, &t.Pilot, &t.Disabled, &t.Invite, &t.Chat, &t.CreatedAt)
 	return t, err
 }
 
@@ -221,9 +227,9 @@ func (s *Store) CreateTraineeSession(ctx context.Context, traineeID int64, hash 
 // TraineeBySession returns the enabled trainee behind a session, or nil.
 func (s *Store) TraineeBySession(ctx context.Context, hash []byte) (*traineeSession, error) {
 	var t traineeSession
-	err := s.db.QueryRow(ctx, `SELECT t.id, t.name, t.pilot FROM trainee_sessions ts
+	err := s.db.QueryRow(ctx, `SELECT t.id, t.name, t.pilot, t.claude_chat FROM trainee_sessions ts
 		JOIN trainees t ON t.id = ts.trainee_id
-		WHERE ts.token_hash = $1 AND ts.expires_at > now() AND t.disabled_at IS NULL`, hash).Scan(&t.ID, &t.Name, &t.Pilot)
+		WHERE ts.token_hash = $1 AND ts.expires_at > now() AND t.disabled_at IS NULL`, hash).Scan(&t.ID, &t.Name, &t.Pilot, &t.Chat)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -238,16 +244,17 @@ func (s *Store) DeleteTraineeSession(ctx context.Context, hash []byte) error {
 	return err
 }
 
-// UpdateTrainee changes the pilot tick and/or disables the account. Disabling
+// UpdateTrainee changes the pilot tick, the Claude chat link and/or disables the account. Disabling
 // also ends every session and open invite.
-func (s *Store) UpdateTrainee(ctx context.Context, id int64, pilot, disabled *bool) (bool, error) {
+func (s *Store) UpdateTrainee(ctx context.Context, id int64, pilot, disabled *bool, chat *string) (bool, error) {
 	found := false
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE trainees SET
 			pilot = COALESCE($2::boolean, pilot),
 			disabled_at = CASE WHEN $3::boolean IS NULL THEN disabled_at
-			                   WHEN $3::boolean THEN COALESCE(disabled_at, now()) ELSE NULL END
-			WHERE id = $1`, id, pilot, disabled)
+			                   WHEN $3::boolean THEN COALESCE(disabled_at, now()) ELSE NULL END,
+			claude_chat = COALESCE($4::text, claude_chat)
+			WHERE id = $1`, id, pilot, disabled, chat)
 		if err != nil {
 			return err
 		}
@@ -468,13 +475,14 @@ func (a *App) patchTrainee(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Pilot    *bool `json:"pilot"`
-		Disabled *bool `json:"disabled"`
+		Pilot    *bool   `json:"pilot"`
+		Disabled *bool   `json:"disabled"`
+		Chat     *string `json:"claudeChat"`
 	}
-	if !decodeJSON(w, r, &in) {
+	if !decodeJSON(w, r, &in) || !cleanChat(w, in.Chat) {
 		return
 	}
-	found, err := a.store.UpdateTrainee(r.Context(), id, in.Pilot, in.Disabled)
+	found, err := a.store.UpdateTrainee(r.Context(), id, in.Pilot, in.Disabled, in.Chat)
 	if err != nil {
 		a.serverError(w, r, err)
 		return
@@ -489,6 +497,37 @@ func (a *App) patchTrainee(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, t)
+}
+
+// cleanChat trims a pasted chat link in place (nil = not sent, "" = remove it)
+// and answers 400 if it is not one.
+func cleanChat(w http.ResponseWriter, chat *string) bool {
+	if chat == nil {
+		return true
+	}
+	u, _, _ := strings.Cut(strings.TrimSpace(*chat), "?")
+	u, _, _ = strings.Cut(u, "#")
+	*chat = strings.TrimSuffix(u, "/")
+	if *chat != "" && !chatRE.MatchString(*chat) {
+		writeError(w, http.StatusBadRequest, "that is not a Claude chat link, it looks like https://claude.ai/chat/ followed by a long id")
+		return false
+	}
+	return true
+}
+
+// traineePutChat saves the trainee's own Claude chat link.
+func (a *App) traineePutChat(w http.ResponseWriter, r *http.Request, me *traineeSession, _ string) {
+	var in struct {
+		Chat string `json:"claudeChat"`
+	}
+	if !decodeJSON(w, r, &in) || !cleanChat(w, &in.Chat) {
+		return
+	}
+	if _, err := a.store.UpdateTrainee(r.Context(), me.ID, nil, nil, &in.Chat); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"claudeChat": in.Chat})
 }
 
 // deleteTrainee is final, so it takes two steps: disable first, then delete.
@@ -852,7 +891,7 @@ func (a *App) traineeToday(w http.ResponseWriter, r *http.Request, me *traineeSe
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name": me.Name, "date": today, "workout": wo,
 		"mine": map[string]any{"done": my.Done, "note": my.Note},
-		"team": members, "history": history,
+		"team": members, "history": history, "claudeChat": me.Chat,
 		"features": map[string]bool{"measurements": measOn},
 	})
 }

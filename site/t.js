@@ -10,6 +10,7 @@
   let state = null;   // last /api/t/today answer
   let meas = null;    // own measurements, newest first (null = feature off)
   let measEdit = '';  // date being edited in the measurements form
+  let chatEdit = false; // the Claude chat link form is open
   let pastAll = false; // show every past workout, not just the latest 14
   const FIELDS = [['weightKg', 'Weight', 'kg'], ['chestCm', 'Chest', 'cm'], ['waistCm', 'Waist', 'cm'], ['hipsCm', 'Hips', 'cm'], ['armCm', 'Arm', 'cm'], ['thighCm', 'Thigh', 'cm']];
   const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -103,6 +104,7 @@
          <span class="${t.done ? 'tick' : 'mute'}">${t.done ? '✓' : '–'}</span></div>`).join('') + `</div>`;
     }
 
+    h += viewFood();
     if (meas) h += viewMeasurements();
 
     if (s.history.length) {
@@ -114,6 +116,38 @@
     }
     h += `<p class="mute small">Add this page to your home screen to check it quickly.</p>`;
     app.innerHTML = h;
+  }
+
+  // Food log in the trainee's own Claude chat. Only the chat's address is saved
+  // here; what they eat stays in that chat.
+  const FOOD_START = 'Be my food log in this chat. When I tell you what I ate, list each food with estimated calories, protein, carbs, fat and fiber, then my total for the day. If a portion is unclear, ask me. First ask for my goal, weight and daily calorie and protein targets, and help me set them if I have none.';
+  const FOOD_ASKS = [
+    ['Log a meal', 'Add this to my food log for today and show my new total for the day. I ate: '],
+    ['Today so far', 'Show everything in my food log for today, my total, and what is left against my targets.'],
+    ['What to eat next', 'Looking at my food log for today and my targets, suggest two or three options for my next meal.'],
+    ['My week', 'Summarize my food log for the last 7 days: daily calories and protein against my targets, and one or two things to improve.'],
+  ];
+  function viewFood() {
+    const chat = state.claudeChat;
+    let h = `<div class="card" id="food"><h2>Food log with Claude</h2>`;
+    if (chat && !chatEdit) return h + `<div class="small mute">Tap one: the question is copied and your Claude chat opens. Paste it there and send.</div>
+      <div class="asks">` + FOOD_ASKS.map(([label, q]) => `<a class="btn" href="${esc(chat)}" target="_blank" rel="noopener" data-act="ask" data-q="${esc(q)}">${esc(label)}</a>`).join('') + `</div>
+      <div class="small mute" style="margin-top:8px">Your food log stays in your Claude chat. It is not saved here.</div>
+      <button class="link" data-act="chatedit">Change link</button><div id="fm" class="msg"></div></div>`;
+    return h + (chat ? '' : `<div class="small mute">Track what you eat in a chat with Claude. You need your own Claude account (claude.ai).</div>
+      <a class="btn full" href="https://claude.ai/new?q=${encodeURIComponent(FOOD_START)}" target="_blank" rel="noopener">1. Start a food chat in Claude</a>
+      <div class="small mute" style="margin-top:10px">2. Send the message there. Then open the chat in a browser, copy its address and paste it here.</div>`) +
+      `<label for="chat">Link to your Claude chat</label><input id="chat" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://claude.ai/chat/..." value="${esc(chat)}">
+      <button class="primary full" data-act="chatsave">Save link</button>
+      ${chat ? `<button class="full" data-act="chatcancel">Cancel</button><div class="small mute" style="margin-top:8px">Empty it and save to remove the link.</div>` : ''}<div id="fm" class="msg"></div></div>`;
+  }
+  async function saveChat() {
+    let r;
+    try { r = await api('PUT', '/api/t/claude-chat', {claudeChat:document.getElementById('chat').value}); } catch (e) { return showMsg('fm', "Can't reach the server. Nothing was saved.", true); }
+    if (r.status === 401) return showLogin('Your session ended. Log in again.');
+    if (!r.ok) return showMsg('fm', errOf(r, 'Could not save.'), true);
+    state.claudeChat = r.data.claudeChat; chatEdit = false;
+    render(); showMsg('fm', state.claudeChat ? 'Saved.' : 'Link removed.');
   }
 
   // Own measurements: private (only you and your coach see them).
@@ -178,6 +212,9 @@
     if (act === 'logout') { await api('POST', '/api/t/logout'); state = null; return showLogin(); }
     if (act === 'toggle') return save(state.date, !state.mine.done, document.getElementById('note').value);
     if (act === 'savenote') return save(state.date, state.mine.done, document.getElementById('note').value);
+    if (act === 'ask') { try { navigator.clipboard.writeText(b.dataset.q); } catch (err) { /* the chat still opens */ } return; }
+    if (act === 'chatsave') return saveChat();
+    if (act === 'chatedit' || act === 'chatcancel') { chatEdit = act === 'chatedit'; render(); return; }
     if (act === 'msave') return saveMeasurements();
     if (act === 'medit') { measEdit = b.dataset.date; render(); document.getElementById('meas').scrollIntoView(); return; }
     if (act === 'mdel') {

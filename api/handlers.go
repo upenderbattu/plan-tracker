@@ -99,6 +99,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/t/invite", a.acceptInvite)
 	mux.HandleFunc("GET /api/t/today", a.trainee(a.traineeToday))
 	mux.HandleFunc("PUT /api/t/done/{date}", a.trainee(a.traineePutDone))
+	mux.HandleFunc("PUT /api/t/claude-chat", a.trainee(a.traineePutChat))
 	mux.HandleFunc("GET /api/t/measurements", a.trainee(a.withMeasurements(a.traineeMeasurements)))
 	mux.HandleFunc("PUT /api/t/measurements/{date}", a.trainee(a.withMeasurements(a.traineePutMeasurement)))
 	mux.HandleFunc("DELETE /api/t/measurements/{date}", a.trainee(a.withMeasurements(a.traineeDeleteMeasurement)))
