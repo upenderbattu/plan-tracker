@@ -132,6 +132,14 @@ function mergeDay(base, mine, theirs, mineNewer) {
   for (const k of ['supps', 'marks']) if (mine[k] || theirs[k]) out[k] = mergeMap(b[k] || {}, mine[k] || {}, theirs[k] || {}, mineNewer);
   return out;
 }
+// Your own foods and saved meals (settings.foods) by id: the newer `at` wins. A
+// deleted one stays as {del:1}, so another device can't bring it back. The
+// server merges the same way (mergeFoods in api/sync.go).
+function mergeFoods(mine, theirs) {
+  const out = {...(theirs || {})};
+  for (const [id, f] of Object.entries(mine || {})) if (!out[id] || f.at > out[id].at) out[id] = f;
+  return out;
+}
 // Takes in the server's copy of one day. Returns true if the day shown changed.
 function takeDay(d, sentAt) {
   const k = d.date, mine = Y.dirty[k], base = Y.base[k], local = S.days[k], at = Date.parse(d.updatedAt);
@@ -191,9 +199,12 @@ async function sync() {
       }
       const st = r.data.settings;
       if (st && !(Y.sdirty && Y.sdirty !== ssent && Y.sdirty > Date.parse(st.updatedAt))) {
-        const h = hashOf({...DEFAULTS, ...st.data});
-        if (Y.shash !== h) { S.settings = {...DEFAULTS, ...st.data}; Y.shash = h; changed = true; }
-        Y.sdirty = 0;
+        // Settings: the newer side wins, except your own foods, which merge one by one.
+        const next = {...DEFAULTS, ...st.data}, foods = mergeFoods(S.settings.foods, next.foods), ahead = canon(foods) !== canon(next.foods || {});
+        if (ahead) next.foods = foods;
+        const h = hashOf(next);
+        if (Y.shash !== h) { S.settings = next; Y.shash = h; changed = true; }
+        Y.sdirty = ahead ? Date.now() : 0;
       }
       Y.cursor = r.data.cursor; Y.last = Date.now(); Y.status = 'ok';
       if (changed) persist();
@@ -209,7 +220,7 @@ async function sync() {
   if (changed || Y.status !== before || ui.tab === 'settings') render();
   if (syncAgain) { syncAgain = false; scheduleSync(500); }
 }
-const ui = {tab:'plan', date:today(), pick:null, mark:null, msg:'', fp:null, ed:null, cal:''};   // while open: fp the food picker, ed the food being changed, cal the month (YYYY-MM)
+const ui = {tab:'plan', date:today(), pick:null, mark:null, msg:'', fp:null, ed:null, nf:null, cal:''};   // while open: fp the food picker, ed the food being changed, nf your own food being typed in, cal the month (YYYY-MM)
 
 // Your own body measurements live in the day log (synced like everything else),
 // apart from the trainees' (api/measurements.go). Weight has its own chart.
@@ -554,37 +565,127 @@ function viewRebalance(d) {
 
 /* ---------- Food picker: log what you actually ate ---------- */
 // Plan foods and plan.json's library (typical portions of everyday food), in
-// ½ to 3 portions. Entries keep src 'lib:<id>' or 'food:<id>' for "Recent".
+// ½ to 3 portions. Entries keep src 'lib:<id>', 'food:<id>' or 'my:<id>' for "Recent".
 const FRAC = {0.5:'½', 1:'1', 1.5:'1½', 2:'2', 3:'3'};
 function srcFood(key) {
   const [t, id] = String(key).split(':');
   if (t === 'lib') return LIB.find(x => x.id === id) || null;
+  if (t === 'my') { const f = (S.settings.foods || {})[id]; return f && f.t === 'food' ? {...f, id, n:f.n + (f.q ? ` (${f.q})` : '')} : null; }
   return F[id] ? {id, ...F[id]} : null;
+}
+// Your own foods and saved meals, in settings.foods so they sync:
+//   {t:'food', n: name, q: what one portion is, k, p, c, f, s, fi, at}
+//   {t:'meal', n: name, items: [{key, x}], at}
+// `at` is the time of the last change. Deleted ones keep their content plus
+// del:1, so a saved meal that uses a deleted food still works.
+const MINE_MAX = 300;
+const mine = t => Object.entries(S.settings.foods || {}).filter(([, f]) => !f.del && f.t === t).map(([id, f]) => ({...f, id}))
+  .sort((a, b) => a.n.localeCompare(b.n));
+function putMine(id, f) {
+  const all = S.settings.foods || {}, old = all[id];
+  S.settings.foods = {...all, [id]:{...f, at:Math.max(Date.now(), old ? old.at + 1 : 0)}};
+  save();
+}
+const mealItems = m => m.items.map(i => ({...i, f:srcFood(i.key)})).filter(i => i.f);
+const mealSum = m => { const t = {k:0, p:0}; for (const i of mealItems(m)) { t.k += i.f.k * i.x; t.p += i.f.p * i.x; } return t; };
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+// The form for a new food (in the picker) or a changed one (in Settings).
+function openFood(id, name) {
+  const f = id && S.settings.foods[id];
+  ui.nf = {id:id || null, v:{n:f ? f.n : name || '', q:f ? f.q : '', ...Object.fromEntries(MK.map(k => [k, f ? String(f[k]) : '']))}, err:'', odd:''};
+}
+function viewFoodForm() {
+  const nf = ui.nf, fld = (k, label) => `<div><label for="nf-${k}">${label}</label><input id="nf-${k}" inputmode="decimal" autocomplete="off" value="${esc(nf.v[k])}"></div>`;
+  return `<div class="fp"><strong>${nf.id ? 'Change your food' : 'Add your own food'}</strong>
+    <div style="margin-top:10px"><label for="nf-n">Name</label><input id="nf-n" maxlength="80" autocomplete="off" placeholder="Protein bar" value="${esc(nf.v.n)}"></div>
+    <div style="margin-top:10px"><label for="nf-q">One portion is</label><input id="nf-q" maxlength="40" autocomplete="off" placeholder="1 bar, 60 g" value="${esc(nf.v.q)}"></div>
+    <div class="small mute" style="margin-top:10px">Numbers for that one portion, from the label. Leave empty what you don't know.</div>
+    <div class="grid3" style="margin-top:6px">${fld('k', 'kcal')}${fld('p', 'Protein g')}${fld('c', 'Carbs g')}${fld('f', 'Fat g')}${fld('s', 'Sat fat g')}${fld('fi', 'Fiber g')}</div>
+    ${nf.err ? `<div class="badc small" role="alert" style="margin-top:8px">${esc(nf.err)}</div>` : ''}
+    <div class="row" style="margin-top:10px"><button class="primary grow" data-act="nfsave">${nf.odd ? 'Save anyway' : 'Save'}</button><button class="grow" data-act="nfcancel">Cancel</button></div></div>`;
+}
+// Returns the id of the saved food, or null with the reason in ui.nf.err.
+function saveFood() {
+  const nf = ui.nf, out = {t:'food', n:nf.v.n.trim().slice(0, 80), q:nf.v.q.trim().slice(0, 40)};
+  const no = msg => { nf.err = msg; nf.odd = ''; return null; };
+  if (!out.n) return no('Give the food a name.');
+  if (mine('food').some(f => f.id !== nf.id && sameName(f.n, out.n))) return no(`You already have a food called ${out.n}. Change it in Settings, or use another name.`);
+  if (!nf.id && mine('food').length >= MINE_MAX) return no(`That is ${MINE_MAX} foods, the most the app keeps. Delete some in Settings.`);
+  for (const k of MK) {
+    const raw = nf.v[k].trim().replace(',', '.'), v = raw === '' ? 0 : Number(raw);
+    if (!Number.isFinite(v) || v < 0 || v > 5000) return no('Use plain numbers, 0 or more.');
+    out[k] = r1(v);
+  }
+  if (!nf.v.k.trim()) return no('Fill in the calories (kcal).');
+  if (out.f && out.s > out.f) return no('Saturated fat is part of fat, so it can\'t be more than fat.');
+  // A typo on the label numbers would be logged again and again: ask once.
+  const adds = 4 * out.p + 4 * out.c + 9 * out.f, now = JSON.stringify(out);
+  if (out.p && out.c && out.f && Math.abs(adds - out.k) > Math.max(40, .25 * out.k) && nf.odd !== now) {
+    nf.err = `Check the numbers: the protein, carbs and fat add up to about ${fmt(adds)} kcal, but you typed ${fmt(out.k)}.`; nf.odd = now; return null;
+  }
+  const id = nf.id || uid();
+  putMine(id, out); ui.nf = null;
+  return id;
+}
+// Puts a food in the basket; one that is there already gets the next portion up.
+function toBasket(key, x) {
+  const sizes = Object.keys(FRAC).map(Number).sort((a, b) => a - b), b = ui.fp.basket.find(q => q.key === key);
+  if (b) b.x = sizes.find(v => v >= b.x + x) || 3; else ui.fp.basket.push({key, x});
+}
+function saveMeal() {
+  const fp = ui.fp, n = (fp.mname || '').trim().slice(0, 80);
+  if (!n) { fp.merr = 'Give the meal a name.'; return; }
+  const old = mine('meal').find(m => sameName(m.n, n));
+  if (old && !confirm(`Replace your saved meal “${old.n}” with these foods?`)) return;
+  if (!old && mine('meal').length >= MINE_MAX) { fp.merr = `That is ${MINE_MAX} meals, the most the app keeps. Delete some in Settings.`; return; }
+  putMine(old ? old.id : uid(), {t:'meal', n, items:fp.basket.map(b => ({key:b.key, x:b.x}))});
+  fp.mname = null; fp.merr = ''; fp.msaved = n;
+}
+function viewMine() {
+  const foods = mine('food'), meals = mine('meal');
+  const row = (m, sub, edit) => `<div class="entry"><span class="n">${esc(m.n)}<br><span class="small mute">${esc(sub)}</span></span>${edit ? `<button class="mbtn" data-act="nfedit" data-id="${m.id}" aria-label="Change ${esc(m.n)}" style="min-height:44px;padding:4px 8px">Edit</button>` : ''}<button class="x" data-act="minedel" data-id="${m.id}" aria-label="Delete ${esc(m.n)}" style="min-height:44px">×</button></div>`;
+  let h = `<div class="card" id="mine"><h2>My foods and meals</h2>`;
+  if (!foods.length && !meals.length) h += `<div class="small mute" style="margin-bottom:8px">Foods you add here show up when you log what you ate. To save a meal, pick two or more foods there and tap “Save as a meal”.</div>`;
+  if (meals.length) h += `<div class="meal">Meals</div><div>` + meals.map(m => { const t = mealSum(m); return row(m, `${mealItems(m).map(i => i.f.n + (i.x !== 1 ? ' × ' + FRAC[i.x] : '')).join(', ')} · ${fmt(t.k)} kcal`); }).join('') + `</div>`;
+  if (foods.length) h += `<div class="meal">Foods</div><div>` + foods.map(f => ui.nf && ui.nf.id === f.id ? viewFoodForm() : row(f, `${f.q ? f.q + ' · ' : ''}${fmt(f.k)} kcal · ${fmt(f.p)} g protein`, true)).join('') + `</div>`;
+  if (ui.nf && !ui.nf.id) h += viewFoodForm();
+  else h += `<button class="full" data-act="nfopen" style="margin-top:8px">+ Add my own food</button>`;
+  if (foods.length) h += `<div class="small mute" style="margin-top:8px">A change counts from the next time you log the food. Days already logged stay as they are.</div>`;
+  return h + `</div>`;
 }
 function recentFoods() {
   const out = [];
   for (let i = 0; i < 21 && out.length < 8; i++) {
     const day = S.days[addDays(today(), -i)];
-    if (day) for (const e of day.entries.slice().reverse()) if (/^(lib|food):/.test(e.src || '') && srcFood(e.src) && !out.includes(e.src) && out.length < 8) out.push(e.src);
+    if (day) for (const e of day.entries.slice().reverse()) if (/^(lib|food|my):/.test(e.src || '') && srcFood(e.src) && !srcFood(e.src).del && !out.includes(e.src) && out.length < 8) out.push(e.src);
   }
+  for (const f of mine('food')) if (out.length < 8 && !out.includes('my:' + f.id)) out.push('my:' + f.id);
   for (const id of ['roti', 'dal', 'whiterice', 'sabzi', 'curd', 'idli', 'dosa', 'pizza']) if (out.length < 8 && !out.includes('lib:' + id)) out.push('lib:' + id);
   return out;
 }
 function fpResults() {
   const q = ui.fp.q.trim().toLowerCase();
-  let keys;
+  let keys, meals = mine('meal');
   if (!q) keys = recentFoods();
   else {
-    const all = LIB.map(l => ['lib:' + l.id, l.n]).concat(Object.keys(F).map(id => ['food:' + id, F[id].n]));
+    const all = mine('food').map(f => ['my:' + f.id, srcFood('my:' + f.id).n]).concat(LIB.map(l => ['lib:' + l.id, l.n]).concat(Object.keys(F).map(id => ['food:' + id, F[id].n])));
     const words = q.split(/\s+/);
+    meals = meals.filter(m => words.every(w => m.n.toLowerCase().includes(w)));
     keys = all.filter(([, n]) => words.every(w => n.toLowerCase().includes(w)))
       .sort((a, b) => (a[1].toLowerCase().startsWith(q) ? 0 : 1) - (b[1].toLowerCase().startsWith(q) ? 0 : 1)).slice(0, 12).map(a => a[0]);
   }
-  if (!keys.length) return `<div class="small mute">No match. Use Quick add on the Today tab with your own numbers.</div>`;
-  return keys.map(k => { const f = srcFood(k);
-    return `<button class="fprow" data-act="fpadd" data-id="${esc(k)}"><span>${esc(f.n)}</span><span class="mute small">${fmt(f.k)} kcal · ${fmt(f.p)} g P</span></button>`; }).join('');
+  const row = (act, id, n, t) => `<button class="fprow" data-act="${act}" data-id="${esc(id)}"><span>${esc(n)}</span><span class="mute small">${fmt(t.k)} kcal · ${fmt(t.p)} g P</span></button>`;
+  const shown = q ? meals.slice(0, 12) : meals.slice(0, 6);
+  let h = '';
+  if (shown.length) h += `<div class="meal">My meals</div><div>${shown.map(m => row('fpmine', m.id, m.n, mealSum(m))).join('')}</div>` +
+    (meals.length > shown.length ? `<div class="small mute">Search to see your other meals.</div>` : '') + (keys.length ? '<div class="meal">Foods</div>' : '');
+  if (keys.length) h += `<div>${keys.map(k => { const f = srcFood(k); return row('fpadd', k, f.n, f); }).join('')}</div>`;
+  if (!h) h = `<div class="small mute">No match.</div>`;
+  return h + `<button class="full" data-act="nfopen" style="margin-top:8px">+ Add ${q ? `“${esc(ui.fp.q.trim())}” as ` : ''}my own food</button>`;
 }
 function viewPicker(chooseMeal) {
+  if (ui.nf) return viewFoodForm();
   const fp = ui.fp, tot = {k:0, p:0, fi:0};
   let h = `<div class="fp">`;
   if (chooseMeal) h += `<div class="chips" style="margin-bottom:8px">` + ['Breakfast', 'Lunch', 'Dinner', 'Snack'].map(m =>
@@ -602,6 +703,10 @@ function viewPicker(chooseMeal) {
     h += `<div class="small" style="margin:8px 0 0">Total ${fmt(tot.k)} kcal · ${fmt(tot.p)} g protein · ${fmt(tot.fi)} g fiber</div>`;
   }
   const n = fp.basket.length;
+  if (fp.mname != null) h += `<div style="margin-top:10px"><label for="sm-name">Name of this meal</label><input id="sm-name" maxlength="80" autocomplete="off" placeholder="My dal dinner" value="${esc(fp.mname)}">${fp.merr ? `<div class="badc small" role="alert" style="margin-top:6px">${esc(fp.merr)}</div>` : ''}
+    <div class="row" style="margin-top:8px"><button class="grow" data-act="smsave">Save meal</button><button class="grow" data-act="smcancel">Don't save</button></div></div>`;
+  else if (fp.msaved) h += `<div class="small mute" role="status" style="margin-top:8px">Saved as “${esc(fp.msaved)}”. Tap Log to log it now.</div>`;
+  else if (n > 1) h += `<button class="mbtn" data-act="smopen" style="min-height:44px">Save as a meal</button>`;
   h += `<div class="row" style="margin-top:10px"><button class="primary grow" data-act="fplog"${n ? '' : ' disabled'}>Log${n ? ' ' + n + ' item' + (n === 1 ? '' : 's') : ''}</button><button class="grow" data-act="fpclose">Cancel</button></div></div>`;
   return h;
 }
@@ -1534,6 +1639,7 @@ function viewSettings() {
   <div class="card"><h2>Daily targets</h2>
     <div class="grid2">${fld('kcal', 'Calories (training day)')}${fld('rest', 'Rest-day reduction (kcal)')}${fld('p', 'Protein (g)')}${fld('c', 'Carbs (g)')}${fld('f', 'Fat (g)')}${fld('s', 'Saturated fat limit (g)')}${fld('fi', 'Fiber (g)')}${fld('w', 'Water (L)')}${fld('sw', 'Start weight (kg)')}${fld('gw', 'Goal weight (kg)')}</div>
     <div class="mute small" style="margin-top:8px">Rest days and Zone 2 days use the lower calorie target. Targets apply to all days, past and future.</div></div>
+  ${viewMine()}
   ${viewReminders()}
   <div class="card"><h2>Claude chat</h2>
     <label for="s-chat">Link to the chat the Ask Claude buttons open</label>
@@ -1556,7 +1662,7 @@ function render() {
   let body = ui.tab === 'plan' ? viewPlan() : ui.tab === 'today' ? viewToday() : ui.tab === 'week' ? viewWeek() : ui.tab === 'coach' ? viewCoach() : ui.tab === 'shop' ? viewShop() : viewSettings();
   app.innerHTML = body + `<nav><button data-act="tab" data-id="plan" class="${ui.tab === 'plan' || ui.tab === 'shop' ? 'on' : ''}">Plan</button><button data-act="tab" data-id="today" class="${ui.tab === 'today' ? 'on' : ''}">Today</button><button data-act="tab" data-id="week" class="${ui.tab === 'week' ? 'on' : ''}">Progress</button><button data-act="tab" data-id="coach" class="${ui.tab === 'coach' ? 'on' : ''}">Coach</button><button data-act="tab" data-id="settings" class="${ui.tab === 'settings' ? 'on' : ''}">Settings</button></nav>`;
   window.scrollTo(0, scroll);
-  if (keep && (keep.startsWith('qa-') || keep.startsWith('mn-') || keep.startsWith('wk-') || keep.startsWith('cm-') || keep.startsWith('wo-') || keep === 't-name' || keep.startsWith('ed-'))) { const el = document.getElementById(keep); if (el) el.focus(); }
+  if (keep && (keep.startsWith('qa-') || keep.startsWith('mn-') || keep.startsWith('wk-') || keep.startsWith('cm-') || keep.startsWith('wo-') || keep === 't-name' || keep.startsWith('ed-') || keep.startsWith('nf-') || keep === 'sm-name' || keep === 'fp-q')) { const el = document.getElementById(keep); if (el) el.focus(); }
 }
 
 /* ---------- actions ---------- */
@@ -1575,7 +1681,7 @@ function addFoods(ids, mealName, src) {
   });
 }
 
-function closeAll() { ui.pick = null; ui.mark = null; ui.fp = null; ui.ed = null; ui.cal = ''; }
+function closeAll() { ui.pick = null; ui.mark = null; ui.fp = null; ui.ed = null; ui.nf = null; ui.cal = ''; }
 function onClick(ev) {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
@@ -1601,9 +1707,22 @@ function onClick(ev) {
     ui.fp = {meal:x ? mealName(x.meal) : mealNow(), step:x ? x.id : null, q:'', basket:[]}; ui.pick = null; render();
   }
   else if (act === 'fpmeal') { ui.fp.meal = id; render(); }
-  else if (act === 'fpadd') { const b = ui.fp.basket.find(q => q.key === id); if (b) b.x = Math.min(3, b.x + 1); else ui.fp.basket.push({key:id, x:1}); render(); }
-  else if (act === 'fpport') { ui.fp.basket[Number(id)].x = Number(n); render(); }
-  else if (act === 'fpdel') { ui.fp.basket.splice(Number(id), 1); render(); }
+  else if (act === 'fpadd') { toBasket(id, 1); ui.fp.msaved = ''; render(); }
+  else if (act === 'fpmine') { const m = mine('meal').find(q => q.id === id); if (m) for (const i of mealItems(m)) toBasket(i.key, i.x); ui.fp.msaved = ''; render(); }
+  else if (act === 'nfopen') { openFood(null, ui.fp ? ui.fp.q.trim() : ''); render(); const inp = document.getElementById(ui.nf.v.n ? 'nf-q' : 'nf-n'); if (inp) inp.focus(); }
+  else if (act === 'nfedit') { openFood(id); render(); }
+  else if (act === 'nfcancel') { ui.nf = null; render(); }
+  else if (act === 'nfsave') { const made = saveFood(); if (made && ui.fp) { toBasket('my:' + made, 1); ui.fp.q = ''; } render(); }
+  else if (act === 'minedel') {
+    const f = (S.settings.foods || {})[id];
+    if (!f || !confirm(`Delete “${f.n}”? Days already logged stay as they are.`)) return;
+    putMine(id, {...f, del:1}); if (ui.nf && ui.nf.id === id) ui.nf = null; render();
+  }
+  else if (act === 'smopen') { ui.fp.mname = ''; render(); const inp = document.getElementById('sm-name'); if (inp) inp.focus(); }
+  else if (act === 'smsave') { saveMeal(); render(); }
+  else if (act === 'smcancel') { ui.fp.mname = null; ui.fp.merr = ''; render(); }
+  else if (act === 'fpport') { ui.fp.basket[Number(id)].x = Number(n); ui.fp.msaved = ''; render(); }
+  else if (act === 'fpdel') { ui.fp.basket.splice(Number(id), 1); ui.fp.msaved = ''; if (ui.fp.basket.length < 2) ui.fp.mname = null; render(); }
   else if (act === 'fpclose') { ui.fp = null; render(); }
   else if (act === 'fplog') {
     if (!ui.fp.basket.length) return;
@@ -1710,6 +1829,8 @@ document.addEventListener('change', onChange);
 document.addEventListener('input', ev => {
   const id = ev.target && ev.target.id;
   if (id === 'fp-q' && ui.fp) { ui.fp.q = ev.target.value; const r = document.getElementById('fp-res'); if (r) r.innerHTML = fpResults(); return; }
+  if (id && id.startsWith('nf-') && ui.nf) { ui.nf.v[id.slice(3)] = ev.target.value; return; }
+  if (id === 'sm-name' && ui.fp) { ui.fp.mname = ev.target.value; return; }
   if (id && id.startsWith('ed-') && ui.ed) { ui.ed.v[id.slice(3)] = ev.target.value; return; }
   if (id && /^(wk-|cm-|wo-|t-name)/.test(id)) coach.draft[id] = ev.target.value;
 });

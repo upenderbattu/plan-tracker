@@ -20,6 +20,8 @@ package main
 // day without "base" (app versions before 2026-12-22, and a device's first upload) falls
 // back to last write wins by updatedAt.
 // Conflicts, plan changes and settings: last write wins per row, by updatedAt.
+// Except settings.foods (the user's own foods and saved meals): those merge one
+// by one, by their `at`, so two devices can't erase each other's (mergeFoods).
 
 import (
 	"bytes"
@@ -34,10 +36,11 @@ import (
 )
 
 const (
-	syncMaxBody     = 2 << 20  // a first upload of about a year of days fits
-	syncMaxRows     = 400      // days + changes per request; the app sends at most 200 of each
-	syncMaxDayBytes = 64 << 10 // one day's JSON
-	syncPullLimit   = 500      // rows per response; "more" says ask again
+	syncMaxBody     = 2 << 20   // a first upload of about a year of days fits
+	syncMaxRows     = 400       // days + changes per request; the app sends at most 200 of each
+	syncMaxDayBytes = 64 << 10  // one day's JSON
+	syncMaxSettings = 256 << 10 // settings hold the user's own foods and saved meals
+	syncPullLimit   = 500       // rows per response; "more" says ask again
 	syncLockID      = 7_270_302
 )
 
@@ -148,7 +151,7 @@ func (a *App) sync(w http.ResponseWriter, r *http.Request) {
 		in.Changes[i].UpdatedAt = clamp(c.UpdatedAt)
 	}
 	if s := in.Settings; s != nil {
-		if !okData(s.Data, s.UpdatedAt) {
+		if !isObject(s.Data) || len(s.Data) > syncMaxSettings || s.UpdatedAt.IsZero() {
 			writeError(w, http.StatusBadRequest, "settings need data (a JSON object) and updatedAt")
 			return
 		}
@@ -200,12 +203,7 @@ func (s *Store) Sync(ctx context.Context, in syncRequest) (syncResponse, error) 
 			}
 		}
 		if st := in.Settings; st != nil {
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO diet_settings (id, data, updated_at) VALUES (1, $1, $2)
-				ON CONFLICT (id) DO UPDATE
-				SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at, rev = nextval('diet_rev')
-				WHERE diet_settings.updated_at < EXCLUDED.updated_at`,
-				st.Data, st.UpdatedAt); err != nil {
+			if err := upsertSettings(ctx, tx, *st); err != nil {
 				return err
 			}
 		}
@@ -270,6 +268,74 @@ func (s *Store) Sync(ctx context.Context, in syncRequest) (syncResponse, error) 
 		return nil
 	})
 	return out, err
+}
+
+// upsertSettings stores the settings if they are newer than the stored ones.
+// Either way the user's own foods of both sides are kept. Callers hold the sync
+// lock (see Sync).
+func upsertSettings(ctx context.Context, tx pgx.Tx, in SyncSettings) error {
+	var stored json.RawMessage
+	err := tx.QueryRow(ctx, `SELECT data FROM diet_settings WHERE id = 1`).Scan(&stored)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	data, _ := mergeFoods(in.Data, stored)
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO diet_settings (id, data, updated_at) VALUES (1, $1, $2)
+		ON CONFLICT (id) DO UPDATE
+		SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at, rev = nextval('diet_rev')
+		WHERE diet_settings.updated_at < EXCLUDED.updated_at`, data, in.UpdatedAt)
+	if err != nil || tag.RowsAffected() > 0 {
+		return err
+	}
+	if data, added := mergeFoods(stored, in.Data); added {
+		_, err = tx.Exec(ctx, `UPDATE diet_settings SET data = $1, rev = nextval('diet_rev') WHERE id = 1`, data)
+	}
+	return err
+}
+
+// mergeFoods returns the settings `into` with the foods of `from` that are
+// missing there or changed later (`at`, in ms), and whether there were any. The
+// app does the same (mergeFoods in site/app.js).
+func mergeFoods(into, from json.RawMessage) (json.RawMessage, bool) {
+	foodsOf := func(raw json.RawMessage) (all, foods map[string]json.RawMessage) {
+		if json.Unmarshal(raw, &all) != nil || json.Unmarshal(all["foods"], &foods) != nil {
+			foods = nil
+		}
+		return all, foods
+	}
+	at := func(f json.RawMessage) float64 {
+		var v struct {
+			At float64 `json:"at"`
+		}
+		if json.Unmarshal(f, &v) != nil {
+			return 0
+		}
+		return v.At
+	}
+	all, foods := foodsOf(into)
+	_, other := foodsOf(from)
+	added := false
+	for id, f := range other {
+		if have, ok := foods[id]; !ok || at(f) > at(have) {
+			if foods == nil {
+				foods = map[string]json.RawMessage{}
+			}
+			foods[id], added = f, true
+		}
+	}
+	if !added || all == nil {
+		return into, false
+	}
+	var err error
+	if all["foods"], err = json.Marshal(foods); err != nil {
+		return into, false
+	}
+	out, err := json.Marshal(all)
+	if err != nil {
+		return into, false
+	}
+	return out, true
 }
 
 // upsertPlanChange writes one meal change if it is newer than the stored one.

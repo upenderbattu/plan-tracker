@@ -239,3 +239,53 @@ func TestSyncBaseRevision(t *testing.T) {
 		t.Fatalf("push of the merged day = %+v", got)
 	}
 }
+
+// Settings are last write wins, but the user's own foods in them are not: a
+// push never removes a food another device added, and a delete ({del:1}) stays.
+func TestSyncMergesOwnFoods(t *testing.T) {
+	e := setup(t)
+	e.login()
+	push := func(data, at string) syncOut {
+		t.Helper()
+		var out syncOut
+		if code := e.do("POST", "/api/sync", fmt.Sprintf(`{"cursor":0,"days":[],"settings":{"data":%s,"updatedAt":%q}}`, data, at), &out); code != 200 || out.Settings == nil {
+			t.Fatalf("push = %d %+v", code, out)
+		}
+		return out
+	}
+	kcalOf := func(o syncOut, id string) any {
+		foods, _ := o.Settings.Data["foods"].(map[string]any)
+		f, _ := foods[id].(map[string]any)
+		return f["k"]
+	}
+	push(`{"kcal":2000,"foods":{"bar":{"k":210,"at":10}}}`, "2026-12-01T10:00:00Z")
+
+	// An app version that knows no foods pushes newer settings.
+	o := push(`{"kcal":2100}`, "2026-12-01T11:00:00Z")
+	if o.Settings.Data["kcal"] != 2100.0 || kcalOf(o, "bar") != 210.0 {
+		t.Fatalf("newer settings without foods: %+v", o.Settings)
+	}
+	// Older settings lose, but their new food is kept and other devices hear of it.
+	o2 := push(`{"kcal":1,"foods":{"soup":{"k":90,"at":20},"bar":{"k":1,"at":5}}}`, "2026-12-01T09:00:00Z")
+	if o2.Settings.Data["kcal"] != 2100.0 || kcalOf(o2, "soup") != 90.0 || kcalOf(o2, "bar") != 210.0 {
+		t.Fatalf("older settings with a new food: %+v", o2.Settings)
+	}
+	var other syncOut
+	e.do("POST", "/api/sync", fmt.Sprintf(`{"cursor":%d,"days":[]}`, o.Cursor), &other)
+	if other.Settings == nil || kcalOf(other, "soup") != 90.0 {
+		t.Fatalf("another device did not get the food: %+v", other.Settings)
+	}
+	// Repeating a push changes nothing.
+	if again := push(`{"kcal":1,"foods":{"soup":{"k":90,"at":20}}}`, "2026-12-01T09:00:00Z"); again.Cursor != other.Cursor {
+		t.Fatalf("repeat moved the cursor from %d to %d", other.Cursor, again.Cursor)
+	}
+	// A delete wins over the older copy a device still has.
+	push(`{"foods":{"bar":{"k":210,"at":30,"del":1}}}`, "2026-12-01T12:00:00Z")
+	o = push(`{"foods":{"bar":{"k":210,"at":10}}}`, "2026-12-01T13:00:00Z")
+	if f := o.Settings.Data["foods"].(map[string]any)["bar"].(map[string]any); f["del"] != 1.0 {
+		t.Fatalf("a deleted food came back: %+v", f)
+	}
+	// Junk in place of foods is not merged and breaks nothing; 100 KB of foods fits.
+	push(`{"foods":"junk"}`, "2026-12-01T14:00:00Z")
+	push(`{"foods":{"big":{"n":"`+strings.Repeat("x", 100<<10)+`","at":1}}}`, "2026-12-01T15:00:00Z")
+}

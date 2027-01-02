@@ -33,6 +33,7 @@ function browser(pathname, routes) {
   };
   w.window = w; w.self = w; w.globalThis = w;
   return {w, el, click:data => { const t = {dataset:data}; t.closest = () => t; for (const fn of listeners.click || []) fn({target:t, preventDefault() {}}); },
+    type:(id, value) => { for (const fn of listeners.input || []) fn({target:{id, value}}); },
     change:(data, props) => { for (const fn of listeners.change || []) fn({target:{dataset:data, files:[], ...props}}); }};
 }
 const run = (b, file) => { for (const f of ['chart.js', file]) vm.runInNewContext(read(f), b.w, {filename:'site/' + f}); };
@@ -132,6 +133,42 @@ else {
   app.click({act:'calmon', n:'-1'}); app.click({act:'calmon', n:'-1'}); check(T.ui.cal === '2025-12', 'calendar: two months back from 2026-02 is ' + T.ui.cal);
   app.click({act:'goday', id:'2025-12-31'}); check(T.ui.date === '2025-12-31' && !T.ui.cal, 'calendar: a tap does not open the day');
   for (const n of [0, 1, 2]) delete days[back(n)];
+
+  // Your own foods and saved meals: type in, log, save as a meal, change, delete.
+  {
+    const mine = () => Object.values(T.S().settings.foods || {}), D0 = back(0);
+    T.ui.date = D0; app.click({act:'tab', id:'today'}); app.click({act:'fpopen', id:''});
+    app.type('fp-q', 'protein bar'); app.click({act:'nfopen'}); shows('own food form', ['Add your own food', 'value="protein bar"'], ['fp-res']);
+    const fill = o => { for (const k in o) app.type('nf-' + k, o[k]); };
+    app.click({act:'nfsave'}); shows('own food without calories', ['Fill in the calories'], []);
+    fill({n:'Bar <b>', q:'1 bar, 60 g', k:'abc'}); app.click({act:'nfsave'}); shows('own food, bad number', ['plain numbers'], []);
+    fill({k:'2100', p:'20', c:'22,5', f:'7', s:'9'}); app.click({act:'nfsave'}); shows('own food, sat fat over fat', ['part of fat'], []);
+    fill({s:'3'}); app.click({act:'nfsave'}); shows('own food, typo', ['add up to about 233 kcal', 'Save anyway'], []);
+    check(!mine().length, 'own food: saved with an open question');
+    fill({k:'210'}); app.click({act:'nfsave'});
+    const id = Object.keys(T.S().settings.foods)[0], bar = T.S().settings.foods[id];
+    check(mine().length === 1 && bar.c === 22.5 && bar.fi === 0, 'own food: ' + JSON.stringify(mine()));
+    shows('own food in the basket', ['Bar &lt;b&gt; (1 bar, 60 g)', 'Log 1 item'], ['Save as a meal', 'Bar <b>']);
+    app.click({act:'fpadd', id:'lib:roti'}); app.click({act:'fpport', id:'1', n:'1.5'}); app.click({act:'fpadd', id:'lib:roti'});
+    check(T.ui.fp.basket[1].x === 3, 'basket: 1½ and one more is ' + T.ui.fp.basket[1].x);
+    app.click({act:'fpport', id:'1', n:'2'}); app.click({act:'smopen'}); app.click({act:'smsave'}); shows('meal without a name', ['Give the meal a name'], []);
+    app.type('sm-name', 'Gym dinner'); app.click({act:'smsave'}); shows('meal saved', ['Saved as “Gym dinner”', 'My meals'], []);
+    app.click({act:'fplog'});
+    check(days[D0].entries.length === 2 && days[D0].entries[0].src === 'my:' + id && days[D0].entries[0].k === 210, 'own food logged: ' + JSON.stringify(days[D0].entries));
+    const before = days[D0].entries.map(e => [e.name, e.k]);
+    const meal = Object.entries(T.S().settings.foods).find(([, f]) => f.t === 'meal')[0];
+    app.click({act:'tab', id:'settings'}); shows('own foods in settings', ['Gym dinner', '1 bar, 60 g'], []);
+    app.click({act:'nfedit', id}); fill({k:'230'}); app.click({act:'nfsave'});
+    check(T.S().settings.foods[id].k === 230 && T.S().settings.foods[id].at > bar.at && days[D0].entries[0].k === 210, 'changing a food must not change the log');
+    app.click({act:'nfopen'}); fill({n:'bar <B>', k:'1'}); app.click({act:'nfsave'}); shows('same name twice', ['already have a food'], []); app.click({act:'nfcancel'});
+    app.click({act:'minedel', id}); check(mine().length === 2 && T.S().settings.foods[id].del === 1, 'deleted food is gone for good');
+    app.click({act:'tab', id:'today'}); app.click({act:'fpopen', id:''});
+    check(!html().includes('data-id="my:'), 'a deleted food is still offered');
+    app.click({act:'fpmine', id:meal}); app.click({act:'fplog'});
+    const after = days[D0].entries.slice(2).map(e => [e.name, e.k]);
+    check(after.length === 2 && after[0][1] === 230 && JSON.stringify(after[1]) === JSON.stringify(before[1]), 'saved meal logs ' + JSON.stringify(after));
+    delete days[D0]; delete T.S().settings.foods;
+  }
 
   // Reminders: the server's supplement times and steps are the plan's own.
   const steps = T.planItems(back(0)), supps = JSON.parse(read('plan.json')).supplements;
@@ -246,15 +283,22 @@ check(t.html.includes('id="inv"'), `new invite: expected the sign-up form, got $
 //    `server` follows the rules of api/sync.go (tested there): a day whose base
 //    is not the stored revision is not written, and pushed days always come back.
 const sorted = v => JSON.parse(JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().reverse().map(q => [q, x[q]])) : x));
-const server = {rev:0, days:{}, loseAnswer:false,
-  sync({cursor, days}) {
+const server = {rev:0, days:{}, settings:null, loseAnswer:false,
+  sync({cursor, days, settings}) {
+    if (settings) {   // newer side wins, foods merge by `at`
+      const have = this.settings, newer = !have || settings.updatedAt > have.updatedAt, foods = {...(have && have.data.foods)};
+      for (const [id, f] of Object.entries(settings.data.foods || {})) if (!foods[id] || f.at > foods[id].at) foods[id] = f;
+      const win = newer ? settings : have;
+      this.settings = {data:sorted({...win.data, foods}), updatedAt:win.updatedAt, rev:++this.rev};
+    }
     for (const p of days) {
       const have = this.days[p.date];
       if (have && (p.base === undefined ? have.updatedAt >= p.updatedAt : p.base !== have.rev)) continue;
       this.days[p.date] = {date:p.date, data:sorted(p.data), updatedAt:p.updatedAt, rev:++this.rev};
     }
     const out = Object.values(this.days).filter(d => d.rev > cursor || days.some(p => p.date === d.date));
-    return {cursor:Math.max(cursor, ...out.map(d => d.rev)), days:out, changes:[], settings:null, more:false};
+    const st = this.settings && (settings || this.settings.rev > cursor) ? this.settings : null;
+    return {cursor:Math.max(cursor, ...out.map(d => d.rev), st ? st.rev : 0), days:out, changes:[], settings:st, more:false};
   }};
 const device = async stored => {
   const dev = {online:true};
@@ -321,6 +365,20 @@ await mac.sync();
 const reopened = await device(updated.stored());
 await reopened.sync(); await mac.sync();
 same('offline edit after reopening', [reopened.names(), mac.names()], ['Dal, Oats, Soup, Tea', 'Dal, Oats, Soup, Tea']);
+
+// Foods added on two devices while offline: both keep both. A delete stays one.
+{
+  const a = await device(), b = await device();
+  const put = (d, id, f) => { const s = d.T.S().settings; s.foods = {...s.foods, [id]:{t:'food', n:id, q:'', k:100, p:1, c:1, f:1, s:0, fi:0, ...f}}; d.T.save(); };
+  const live = d => Object.entries(d.T.S().settings.foods || {}).filter(([, f]) => !f.del).map(([id, f]) => id + f.k).sort().join(' ');
+  put(a, 'bar', {at:10}); await new Promise(r => setTimeout(r, 5)); put(b, 'soup', {at:20}); b.T.S().settings.kcal = 1999; b.T.save();
+  await a.sync(); await b.sync(); await a.sync();
+  same('foods from two devices', [live(a), live(b), a.T.S().settings.kcal], ['bar100 soup100', 'bar100 soup100', 1999]);
+  put(a, 'bar', {at:30, del:1}); put(b, 'soup', {at:31, k:150});
+  await b.sync(); await a.sync(); await b.sync(); await a.sync();
+  same('one deleted, one changed', [live(a), live(b)], ['soup150', 'soup150']);
+  same('settings waiting', [a.T.Y().sdirty, b.T.Y().sdirty], [0, 0]);
+}
 
 await settle();
 if (problems.length) { console.log(problems.slice(0, 30).join('\n')); process.exit(1); }
